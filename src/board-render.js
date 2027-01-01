@@ -827,8 +827,107 @@ export class Board {
     const b = this.centerOf(rTo);
     const from = { x: a.x, y: a.y, color: this.ownerColor(this.state.territories[fromId].owner), troops: this.state.territories[fromId].troops };
     const to = { x: b.x, y: b.y, color: this.ownerColor(this.state.territories[toId].owner), troops: this.state.territories[toId].troops };
-    await playClash(this.fx, from, to, result, opts);
+    // Asalto con los soldados 3D: el atacante sale de su casilla, cruza y golpea. Si el motor
+    // de objetos no está, se usa el combate vectorial de siempre.
+    const conSprites = await this.asalto3d(fromId, toId, result, opts);
+    if (!conSprites) await playClash(this.fx, from, to, result, opts);
     if (result.conquer) await burst(this.fx, b.x, b.y - 6, 0xffe066, 12);
+  }
+
+  /**
+   * Asalto con soldados 3D: el atacante marcha hacia el territorio enemigo y golpea (acción
+   * `walk` mientras avanza, `attack` al llegar). Devuelve false si no hay sprites disponibles,
+   * para que el llamante use el combate vectorial.
+   */
+  async asalto3d(fromId, toId, result, opts = {}) {
+    if (window.__riskyFast) return false;
+    if (!this.assets?.listo) return false;
+    const tiraWalk = this.assets.tira('soldier', 'walk');
+    const tiraAttack = this.assets.tira('soldier', 'attack');
+    if (!tiraWalk || !tiraAttack) return false;
+    const rFrom = this.territories.findIndex((t) => t.id === fromId);
+    const rTo = this.territories.findIndex((t) => t.id === toId);
+    if (rFrom < 0 || rTo < 0) return false;
+    const a = this.centerOf(rFrom);
+    const b = this.centerOf(rTo);
+    const dueno = this.state.territories[fromId].owner;
+    const oc = this.ownerColor(dueno);
+
+    // el atacante: un soldado que recorre la distancia
+    const atacante = new Container();
+    const disco = new Graphics();
+    disco.ellipse(0, 1, 9, 3.4).fill({ color: oc.fill, alpha: 0.9 });
+    atacante.addChild(disco);
+    const sp = new Sprite(tiraWalk.frame(0));
+    sp.anchor.set(0.5, 1);
+    sp.scale.set(30 / 77);
+    atacante.addChild(sp);
+
+    const defensor = new Sprite(tiraAttack.frame(0));
+    defensor.anchor.set(0.5, 1);
+    defensor.scale.set(30 / 77);
+    defensor.x = b.x;
+    defensor.y = b.y + 4;
+    defensor.alpha = 0;
+
+    this.fx.addChild(atacante, defensor);
+
+    const ms = Math.max(380, Math.min(900, opts.ms ?? 620));
+    const ease = (t) => t * t * (3 - 2 * t);
+    const total = 18;
+    const arranque = { x: a.x, y: a.y + 4 };
+    const destino = { x: b.x, y: b.y + 4 };
+
+    await new Promise((resolve) => {
+      const t0 = performance.now();
+      const paso = (now) => {
+        if (atacante.destroyed) return resolve();
+        const t = Math.min(1, (now - t0) / ms);
+        const e = ease(t);
+        // marcha
+        const foto = Math.floor((now - t0) / 70) % tiraWalk.columnas;
+        sp.texture = tiraWalk.frame(foto);
+        atacante.x = arranque.x + (destino.x - arranque.x) * e;
+        atacante.y = arranque.y + (destino.y - arranque.y) * e;
+        // un pequeño salto al avanzar, para que no parezca que patina
+        atacante.y -= Math.abs(Math.sin(t * Math.PI * 3)) * 2;
+
+        // el defensor aparece cuando el atacante está cerca
+        if (t > 0.55) {
+          defensor.alpha = Math.min(1, (t - 0.55) / 0.2);
+          const fa = Math.floor((now - t0) / 80) % tiraAttack.columnas;
+          defensor.texture = tiraAttack.frame(fa);
+        }
+        // retroceso al impactar
+        if (t > 0.8) {
+          const golpe = (t - 0.8) / 0.2;
+          defensor.x = b.x + Math.sin(golpe * Math.PI) * 3;
+          defensor.y = b.y + 4 - Math.sin(golpe * Math.PI) * 2;
+        }
+        if (t < 1) requestAnimationFrame(paso);
+        else resolve();
+      };
+      requestAnimationFrame(paso);
+    });
+
+    // bajas: el que pierde desaparece con un parpadeo
+    await new Promise((resolve) => {
+      const t0 = performance.now();
+      const dur = 260;
+      const paso = (now) => {
+        if (atacante.destroyed) return resolve();
+        const t = Math.min(1, (now - t0) / dur);
+        atacante.alpha = 1 - t;
+        defensor.alpha = 1 - t;
+        if (t < 1) requestAnimationFrame(paso);
+        else resolve();
+      };
+      requestAnimationFrame(paso);
+    });
+
+    atacante.destroy({ children: true });
+    defensor.destroy();
+    return true;
   }
 
   /**

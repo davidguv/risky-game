@@ -1117,6 +1117,21 @@ class App {
       next,
     );
     document.getElementById('hud').appendChild(this.tutorialEl);
+    // se va solo: un aviso que hay que cerrar a mano acaba tapando el juego
+    clearTimeout(this._tutTimer);
+    this._tutTimer = setTimeout(() => this.dismissTutorial(), 9000);
+  }
+
+  /** Cierra el tutorial y lo recuerda para no volver a mostrarlo. */
+  dismissTutorial() {
+    try {
+      localStorage.setItem('risky:tutorial', 'done');
+    } catch {
+      /* nada */
+    }
+    clearTimeout(this._tutTimer);
+    this.tutorialEl?.remove();
+    this.tutorialEl = null;
   }
 
   /** Reparte los refuerzos pendientes entre las fronteras con menos tropas, de uno en uno. */
