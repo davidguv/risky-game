@@ -293,11 +293,15 @@ export class Board {
     this.marks.removeChildren().forEach((c) => c.destroy());
     this.thematic = m;
     const n = m.territories.length;
-    // disposición: usar la rejilla del generador en pantalla isométrica
+    // Rejilla temática: 3 casillas de separación (135 px entre centros) para que los rombos
+    // de 40 px no se toquen y se vean los huecos entre territorios.
+    const SEP = 3;
     const side = m.side;
+    void n;
+    // separación en casillas de rejilla isométrica: 1 casilla = 1 rombo, sin solapes
     this.territories = m.territories.map((t) => {
-      const gx = (t.cell % side) * 2;
-      const gy = Math.floor(t.cell / side) * 2;
+      const gx = (t.cell % side) * SEP;
+      const gy = Math.floor(t.cell / side) * SEP;
       return {
         id: t.id,
         name: t.name,
@@ -356,11 +360,14 @@ export class Board {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const t of this.territories) {
       const p = toScreen(t.cx, t.cy);
+      // el rombo ocupa HW a cada lado y HH arriba/abajo, más el canto
       minX = Math.min(minX, p.x - HW);
       maxX = Math.max(maxX, p.x + HW);
       minY = Math.min(minY, p.y - HH);
       maxY = Math.max(maxY, p.y + HH + TILE_DEPTH);
     }
+    // margen para las etiquetas (van encima del territorio)
+    minX -= 10; maxX += 10; minY -= 26; maxY += 6;
     this.customBounds = { minX, maxX, minY, maxY };
     this.didFit = false;
     this.resize();
@@ -817,8 +824,13 @@ export class Board {
     // 4) En vertical se arranca ACERCADO (como Polytopia en móvil): se ve tu territorio con
     //    detalle y se panea; «ver todo» vuelve al encuadre completo cuando quieras.
     const portrait = h > w * 1.1;
-    // en mapas temáticos se encuadra completo (son más pequeños y se leen bien enteros)
-    const zoomIn = this.customBounds ? fitZoom : portrait ? Math.min(this.maxZoom, fitZoom * 1.55) : fitZoom;
+    // Mapas temáticos: llenar el hueco manteniendo todo visible. El factor 0,98 evita recortes
+    // por el grosor de la casilla y deja un margen mínimo.
+    const zoomIn = this.customBounds
+      ? fitZoom * 0.98
+      : portrait
+        ? Math.min(this.maxZoom, fitZoom * 1.55)
+        : fitZoom;
 
     if (!this.didFit) {
       this.cam.zoom = zoomIn;
