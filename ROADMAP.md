@@ -18,6 +18,11 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
   Vía correcta si se quiere cerrar: PeerServer propio (o un servidor de salas mínimo) que libere
   el id al desconectar, en vez de depender del servicio público.
 
+- Mapas continentales de verdad (costa irregular, mares, relieve) y mapa del mundo encuadrado
+  a la tierra, sin giro y con visión completa al arrancar
+- Indicador de red: conectado, participantes en línea y ruta (red local / IP pública / relé)
+- Bots jugables en cualquier mapa; partidas que ya no se quedan en bucle (60/60 terminan)
+
 ## Pendiente
 - [ ] PeerServer propio para salas fiables (o sala con id aleatorio por sesión en vez del código).
 - [ ] Reabrir sala conservando el rol de anfitrión al recargar (funciona si el id está libre).
