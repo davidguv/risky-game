@@ -100,12 +100,34 @@ export const TERRITORY_IDS = TERRITORIES.map((t) => t.id);
 const TER_BY_ID = new Map(TERRITORIES.map((t) => [t.id, t]));
 
 /** Adyacencias simétricas: id → [ids vecinos]. */
+/**
+ * Adyacencia efectiva. Arranca con el grafo clásico del Risk de mesa y, cuando el tablero genera
+ * su mundo, `syncAdjacency` la sustituye por la que se ve en pantalla. Una sola fuente de verdad:
+ * si dos territorios se tocan en el mapa, se pueden atacar; si no, no.
+ */
 export const ADJ = new Map(TERRITORY_IDS.map((id) => [id, []]));
 for (const [a, b] of EDGES) {
   if (!ADJ.has(a) || !ADJ.has(b)) throw new Error(`arista con territorio desconocido: ${a}-${b}`);
   ADJ.get(a).push(b);
   ADJ.get(b).push(a);
 }
+
+/** Sustituye la adyacencia por la del mundo dibujado (pares de ids de territorio). */
+export function syncAdjacency(pairs) {
+  for (const id of TERRITORY_IDS) ADJ.set(id, []);
+  const seen = new Set();
+  for (const [a, b] of pairs) {
+    if (!ADJ.has(a) || !ADJ.has(b) || a === b) continue;
+    const k = a < b ? a + '|' + b : b + '|' + a;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    ADJ.get(a).push(b);
+    ADJ.get(b).push(a);
+  }
+}
+
+/** Aristas del grafo clásico (referencia para pruebas y diagnóstico). */
+export const CLASSIC_EDGES = EDGES.slice();
 
 export const neighbors = (id) => ADJ.get(id) || [];
 

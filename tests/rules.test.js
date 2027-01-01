@@ -214,10 +214,11 @@ describe('bots', () => {
     ];
     applyAction(s, { type: 'start', ...dealInitialState(s, 77) });
     let turns = 0;
-    while (s.phase !== PHASE.DONE && turns < 500) {
+    while (s.phase !== PHASE.DONE && turns < 800) {
       const me = s.players[s.turn].id;
-      planReinforce(s, me, 'normal');
-      planTurn(s, me, 'normal');
+      // los planes son puros: se aplican como lo haría la app
+      for (const a of planReinforce(s, me, 'normal')) applyAction(s, a);
+      for (const a of planTurn(s, me, 'normal')) applyAction(s, a);
       let elim = null;
       for (const p of s.players) if (p.id !== me && ownedTerritories(s, p.id).length === 0) elim = p.id;
       applyAction(s, { type: 'endTurn', eliminated: elim });

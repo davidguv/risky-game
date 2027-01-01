@@ -26,6 +26,25 @@ import { h, ico, toast, sheet, dialog, colorOf, dieFace, closeTop, hasOverlay } 
 document.getElementById('favicon').href = FAVICON;
 
 // Cerrar cualquier ventana: ✕ fijo arriba a la derecha y Escape. Siempre hay salida.
+(function installCloseButton() {
+  document.getElementById('global-close')?.remove();
+  const btn = document.createElement('button');
+  btn.id = 'global-close';
+  btn.setAttribute('aria-label', 'Cerrar ventana');
+  btn.textContent = '✕';
+  btn.style.cssText =
+    'position:fixed;top:calc(8px + env(safe-area-inset-top));right:10px;width:44px;height:44px;border-radius:50%;border:0;background:rgba(14,26,42,.85);color:#fff;font-size:20px;font-weight:800;display:none;place-items:center;z-index:9999;cursor:pointer;box-shadow:0 4px 12px #0005';
+  btn.onclick = () => closeTop();
+  document.body.appendChild(btn);
+  const sync = () => (btn.isConnected ? (btn.style.display = hasOverlay() ? 'grid' : 'none') : null);
+  window.__riskyCloseObserver?.disconnect();
+  window.__riskyCloseObserver = new MutationObserver(sync);
+  window.__riskyCloseObserver.observe(document.getElementById('scene-root'), { childList: true });
+  window.addEventListener('keydown', (e) => e.key === 'Escape' && closeTop());
+  sync();
+})();
+
+// Cerrar cualquier ventana: ✕ fijo arriba a la derecha y Escape. Siempre hay salida.
 function installCloseButton() {
   const btn = document.createElement('button');
   btn.id = 'global-close';
@@ -35,8 +54,10 @@ function installCloseButton() {
     'position:fixed;top:calc(8px + env(safe-area-inset-top));right:10px;width:44px;height:44px;border-radius:50%;border:0;background:rgba(14,26,42,.85);color:#fff;font-size:20px;font-weight:800;display:none;place-items:center;z-index:9999;cursor:pointer;box-shadow:0 4px 12px #0005';
   btn.onclick = () => closeTop();
   document.body.appendChild(btn);
-  const sync = () => (btn.style.display = hasOverlay() ? 'grid' : 'none');
-  new MutationObserver(sync).observe(document.getElementById('scene-root'), { childList: true });
+  const sync = () => (btn.isConnected ? (btn.style.display = hasOverlay() ? 'grid' : 'none') : null);
+  window.__riskyCloseObserver?.disconnect();
+  window.__riskyCloseObserver = new MutationObserver(sync);
+  window.__riskyCloseObserver.observe(document.getElementById('scene-root'), { childList: true });
   window.addEventListener('keydown', (e) => e.key === 'Escape' && closeTop());
   sync();
 }
@@ -103,7 +124,7 @@ class App {
       onChat: () => this.openChat(),
       onCards: () => this.openCards(),
       onPlayers: () => this.openPlayers(),
-      onReinforce: () => this.setMode('reinforce'),
+      onReinforce: () => this.autoReinforce(),
       onAttack: () => this.setMode('attack'),
       onMove: () => this.setMode('move'),
       onEnd: () => this.endTurn(),
@@ -227,26 +248,29 @@ class App {
     const cur = this.state.players[this.state.turn];
     if (cur?.id !== botId) return;
     const level = this.solo.bots.find((b) => b.id === botId)?.level ?? 'normal';
-    // refuerzos
-    if (this.state.pending > 0) {
-      for (const a of planReinforce(this.state, botId, level)) this.log.push(wrap(botId, a));
-      this.flush();
-    }
-    // ataques + maniobra
-    for (const a of planTurn(this.state, botId, level)) this.log.push(wrap(botId, a));
+    const push = (a) => this.log.push(wrap(botId, a));
+
+    // Los planes se calculan sobre una copia y se aplican UNA sola vez a través del log.
+    for (const a of planReinforce(this.state, botId, level)) push(a);
     this.flush();
-    // carta de bot: cambia si puede
+
+    for (const a of planTurn(this.state, botId, level)) push(a);
+    this.flush();
+
     const bot = this.state.players.find((p) => p.id === botId);
     if (bot && bot.hand.length >= 3) {
       const cards = bot.hand.slice(0, 3).map((c) => c.id);
-      const wilds = cards.filter((c) => c === 'comodin').length;
-      if (wilds <= 1) this.log.push(wrap(botId, { type: 'trade', cards }));
-      this.flush();
+      if (cards.filter((c) => c === 'comodin').length <= 1) {
+        push({ type: 'trade', cards });
+        this.flush();
+      }
     }
-    // fin de turno: elimina a quien se haya quedado sin territorios
+
     let eliminated = null;
-    for (const p of this.state.players) if (p.id !== botId && ownedTerritories(this.state, p.id).length === 0) eliminated = p.id;
-    this.log.push(wrap(botId, { type: 'endTurn', eliminated }));
+    for (const p of this.state.players) {
+      if (p.id !== botId && ownedTerritories(this.state, p.id).length === 0) eliminated = p.id;
+    }
+    push({ type: 'endTurn', eliminated });
     this.flush();
     toast(`Turno de ${cur.name}`, '', 1100);
     this.planBots();
@@ -450,11 +474,6 @@ class App {
   clearHome() {
     this.homeEl?.remove();
     this.homeEl = null;
-  }
-
-  clearLobby() {
-    this.lobbyEl?.remove();
-    this.lobbyEl = null;
   }
 
   clearLobby() {
@@ -674,6 +693,33 @@ class App {
     toast('¡A conquistar el mundo!', 'good');
   }
 
+  /** Reparte los refuerzos pendientes entre las fronteras con menos tropas, de uno en uno. */
+  autoReinforce() {
+    const s = this.state;
+    if (s.pending <= 0) {
+      toast('No quedan refuerzos', '', 1500);
+      return;
+    }
+    const mine = Object.keys(s.territories).filter((id) => s.territories[id].owner === this.myId);
+    if (!mine.length) return;
+    const front = mine.filter((id) => neighbors(id).some((n) => s.territories[n].owner !== this.myId));
+    const pool = front.length ? front : mine;
+    // reparte por rondas entre las 3 fronteras peor defendidas: se forman ejércitos de verdad
+    const order = pool.sort((a, b) => s.territories[a].troops - s.territories[b].troops).slice(0, 3);
+    let i = 0;
+    let guard = 0;
+    while (this.state.pending > 0 && guard++ < 80) {
+      const target = order[i % order.length];
+      const before = this.state.pending;
+      this.act({ type: 'reinforce', territories: [target], armies: 1 });
+      if (this.state.pending === before) break;
+      i += 1;
+    }
+    this.hud.setMode('attack');
+    this.selected = null;
+    this.render();
+  }
+
   /* ------------------------------------------------------------ interacción con el mapa */
   tapTerritory(id) {
     const s = this.state;
@@ -688,10 +734,18 @@ class App {
     if (!this.myTurn) return this.inspect(id);
     const me = this.myId;
 
-    // 1) si hay tropas pendientes, tocar un territorio propio las coloca
-    if (s.pending > 0 && !this.selected && t.owner === me && this.mode !== 'move') {
-      this.act({ type: 'reinforce', territories: [id], armies: 1 });
-      return;
+    // 1) Con tropas pendientes, el primer toque en un territorio propio reparte; si se toca
+    //    OTRA VEZ el mismo territorio, se selecciona para atacar (nadie se queda bloqueado).
+    if (s.pending > 0 && t.owner === me && this.mode !== 'move') {
+      if (this.lastPlaced !== id) {
+        this.lastPlaced = id;
+        this.act({ type: 'reinforce', territories: [id], armies: 1 });
+        return;
+      }
+      this.lastPlaced = null;
+      // sigue abajo: seleccionar
+    } else {
+      this.lastPlaced = null;
     }
     if (this.mode === 'move') {
       if (!this.selected) {
@@ -753,34 +807,79 @@ class App {
     ]);
   }
 
+  /**
+   * Ataque sin dados: se resuelve una ronda, se representa en el mapa con las tropas moviéndose
+   * y se pregunta si seguir. En móvil todo ocurre sobre el tablero, sin ventanas de dados.
+   */
   openAttack(from, to) {
     const s = this.state;
-    const defenderId = s.territories[to].owner;
-    const defender = s.players.find((p) => p.id === defenderId);
-    let curFrom = s.territories[from].troops;
-    let curTo = s.territories[to].troops;
-    const mie = this.me?.name ?? 'Tú';
-    openBattle({
-      from,
-      to,
-      attackers: curFrom,
-      defenders: curTo,
-      playerName: mie,
-      defenderName: defender?.name ?? 'Nadie',
-      onRoll: async () => {
-        // el anfitrión tira los dados y publica solo el resultado; el invitado usa los mismos números
-        const r = resolveBattle(curFrom, curTo, this.isHost ? dice : () => 1 + Math.floor(Math.random() * 6));
+    if (this.attacking) return;
+    this.attacking = true;
+    const run = async () => {
+      let curFrom = this.state.territories[from].troops;
+      let curTo = this.state.territories[to].troops;
+      // rondas hasta que el jugador pare o conquiste
+      const startFrom = curFrom;
+      for (let round = 0; round < 8; round++) {
+        if (curFrom < 2) {
+          toast('Te queda una sola tropa: no puedes seguir', '', 1800);
+          break;
+        }
+        const r = resolveBattle(curFrom, curTo, () => 1 + Math.floor(Math.random() * 6));
+        const conquer = r.lostDef >= curTo;
+        // el azar lo decide quien ataca aquí (en P2P el anfitrión publica el resultado ya calculado)
+        await this.board.animateClash(from, to, { lostAtk: r.lostAtk, lostDef: r.lostDef, conquer });
         curFrom -= r.lostAtk;
         curTo -= r.lostDef;
         this.act({ type: 'attack', from, to, dice: [r.lostDef, r.lostAtk] });
-        return { ...r, attackerTroops: curFrom, defenderTroops: curTo };
-      },
-      onDone: (r) => {
-        if (r && r.defenderTroops <= 0) this.chooseSpoils(from, to);
-      },
-    }).then(() => {
+        if (curTo <= 0) {
+          // conquista: elegir tropas de ocupación
+          this.selected = null;
+          this.render();
+          this.chooseSpoils(from, to);
+          break;
+        }
+        this.render();
+        if (curTo <= 0) break;
+        if (curFrom < 2) {
+          toast('Te queda una sola tropa: fin del ataque', '', 1800);
+          break;
+        }
+        // ¿seguir atacando?
+        const keep = await this.askContinue(from, to, curFrom, curTo);
+        if (!keep) {
+          this.hud.setHint('');
+          break;
+        }
+        this.hud.clearChoice();
+      }
       this.selected = null;
+      this.attacking = false;
       this.render();
+    };
+    run().catch((err) => {
+      console.error(err);
+      this.attacking = false;
+      this.render();
+    });
+  }
+
+  /** Pregunta en el propio HUD si seguir atacando (sin modales). */
+  askContinue(from, to, atk, def) {
+    return new Promise((resolve) => {
+      if (atk < 2) return resolve(false);
+      this.hud.setHint(`${territoryName(from)} ${atk} ⚔ ${territoryName(to)} ${def}`);
+      this.hud.showChoice(
+        `¿Seguir atacando?
+${territoryName(from)}: ${atk} · ${territoryName(to)}: ${def}`,
+        [
+          { label: 'Seguir', kind: 'primary', value: true },
+          { label: 'Parar', kind: 'ghost', value: false },
+        ],
+      ).then((v) => {
+        this.hud.clearChoice();
+        resolve(v === true);
+      });
     });
   }
 

@@ -46,7 +46,17 @@ function uniq(arr) {
 }
 
 /** Coloca los refuerzos pendientes. Devuelve array de acciones. */
-export function planReinforce(state, me, level) {
+const cloneState = (state) => ({
+  ...state,
+  players: state.players.map((p) => ({ ...p, hand: [...(p.hand ?? [])] })),
+  territories: Object.fromEntries(Object.entries(state.territories).map(([k, v]) => [k, { ...v }])),
+  chat: [...(state.chat ?? [])],
+  log: [...(state.log ?? [])],
+});
+
+export function planReinforce(state0, me, level) {
+  // Se planifica sobre una copia: el estado real lo cambia solo el reducer, al aplicar el log.
+  const state = cloneState(state0);
   const actions = [];
   let guard = 0;
   const order = continentGoals(state, me);
@@ -81,7 +91,8 @@ function countEnemyNeighbors(state, t, me) {
 }
 
 /** Una piña: atacar mientras la cuenta local sea buena. Devuelve acciones de ataque ya resueltas. */
-export function planTurn(state, me, level) {
+export function planTurn(state0, me, level) {
+  const state = cloneState(state0);
   const actions = [];
   const { troops, owner } = boardView(state);
   const maxAttacks = { facil: 3, normal: 6, dificil: 10 }[level] ?? 6;

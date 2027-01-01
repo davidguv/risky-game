@@ -1,5 +1,5 @@
 /* HUD estilo Chesstopia: barra superior oscura y bandeja inferior con acciones grandes. */
-import { h, ico, colorOf, dieFace } from './ui.js';
+import { h, ico, colorOf } from './ui.js';
 import { COLORS, reinforcementsFor, continentsHeld, ownedTerritories } from './rules.js';
 import { territoryName, CONTINENTS } from './board.js';
 import { LOGO_SVG } from './icons.js';
@@ -31,11 +31,11 @@ export class Hud {
     this.bReinforce = trayBtn('flags', 'Repartir', () => this.a.onReinforce());
     this.bAttack = trayBtn('sword', 'Atacar', () => this.a.onAttack());
     this.bMove = trayBtn('hand', 'Mover', () => this.a.onMove());
-    this.bEnd = trayBtn('dieAtk', 'Terminar', () => this.a.onEnd(), 'primary');
+    this.bEnd = trayBtn('flag', 'Terminar', () => this.a.onEnd());
     this.bEnd.classList.remove('primary');
     this.bEnd.classList.add('good');
     this.actions = h('div', { class: 'tray-actions' }, this.bReinforce, this.bAttack, this.bMove, this.bEnd);
-    this.tray = h('div', { class: 'tray', style: 'display:none' }, this.hint, this.actions);
+    this.tray = h('div', { class: 'tray' }, this.hint, this.actions);
 
     this.btnCards = roundBtn('cards', 'Cartas', () => this.a.onCards());
     this.btnBadge = h('b', { style: 'position:absolute;top:-4px;right:-6px;background:#e53e3e;color:#fff;border-radius:999px;font-size:11px;padding:0 5px;display:none' }, '0');
@@ -52,6 +52,31 @@ export class Hud {
   setMode(mode) {
     this.mode = mode;
     for (const [k, b] of [['reinforce', this.bReinforce], ['attack', this.bAttack], ['move', this.bMove]]) b.classList.toggle('active', k === mode);
+  }
+
+  /** Texto de ayuda sobre el mapa. */
+  setHint(text) {
+    if (this.hint && text !== undefined) this.hint.textContent = text;
+  }
+
+  /** Opciones temporales ancladas a la bandeja (sin modales), devuelve promesa con el valor. */
+  showChoice(title, options) {
+    this.clearChoice();
+    return new Promise((resolve) => {
+      const bar = h('div', { class: 'choice-bar' });
+      for (const o of options) {
+        const b = h('button', { class: `btn ${o.kind ?? ''}` }, o.label);
+        b.onclick = () => resolve(o.value);
+        bar.appendChild(b);
+      }
+      this.choiceEl = h('div', { class: 'choice-wrap' }, h('div', { class: 'choice-title' }, title), bar);
+      this.tray.appendChild(this.choiceEl);
+    });
+  }
+
+  clearChoice() {
+    this.choiceEl?.remove();
+    this.choiceEl = null;
   }
 
   showGame() {
@@ -80,7 +105,9 @@ export class Hud {
     this.bAttack.disabled = !(myTurn && (phase === 'attack' || phase === 'draft'));
     this.bMove.disabled = !(myTurn && (phase === 'move' || phase === 'attack'));
     this.bEnd.disabled = !myTurn || phase === 'done';
-    this.bEnd.querySelector('span').textContent = phase === 'draft' && state.pending > 0 ? 'Siguiente' : 'Terminar';
+    const endLabel = phase === 'draft' && state.pending > 0 ? 'Pasar' : 'Terminar';
+    const lbl = this.bEnd.querySelectorAll('span')[1];
+    if (lbl && lbl.textContent !== endLabel) lbl.textContent = endLabel;
     this.bEnd.disabled = !myTurn;
     if (me) {
       this.btnBadge.textContent = String(me.hand.length);
@@ -114,57 +141,102 @@ export function openBattle({ from, to, attackers, defenders, onRoll, onDone, pla
     const atkDice = h('div', { class: 'dice-side' });
     const defDice = h('div', { class: 'dice-side' });
     const result = h('div', { class: 'fight-result' }, `${territoryName(from)} → ${territoryName(to)}`);
-    const btn = h('button', { class: 'btn primary big', style: 'width:100%' }, '¡Lanzar dados!');
-    const retreat = h('button', { class: 'btn ghost', style: 'width:100%' }, 'Dejar de atacar');
+    const troopLine = h('div', { class: 'muted center small', style: 'margin:6px 0 10px' }, `${attackers} tropas atacan · ${defenders} defienden`);
+
+    const rollBtn = h('button', { class: 'btn primary big', style: 'width:100%' }, '¡Lanzar dados!');
+    const stopBtn = h('button', { class: 'btn ghost', style: 'width:100%;margin-top:8px' }, 'Dejar de atacar');
+
+    // ✕ propio del diálogo: siempre cierra, pase lo que pase
+    const xBtn = h('button', { class: 'btn icon', 'aria-label': 'Cerrar combate', style: 'margin-left:auto;flex:none;background:#edf2f7' }, '✕');
     const card = h(
       'div',
       { class: 'card' },
-      h('div', { class: 'dlg-head' }, h('div', { class: 'bust', style: 'background:#e53e3e' }, '⚔'), h('div', {}, h('div', { class: 'dlg-title' }, 'Ataque'), h('div', { class: 'dlg-sub' }, `${playerName} ataca a ${defenderName}`))),
+      h('div', { class: 'dlg-head' }, h('div', { class: 'bust', style: 'background:#e53e3e' }, '⚔'), h('div', { style: 'flex:1' }, h('div', { class: 'dlg-title' }, 'Ataque'), h('div', { class: 'dlg-sub' }, `${playerName} ataca a ${defenderName}`)), xBtn),
       h('div', { class: 'dice-row' }, atkDice, defDice),
       result,
-      h('p', { class: 'muted center small', style: 'margin:4px 0 12px' }, 'Hasta 3 dados atacan, 2 defienden. Empate → pierde el atacante.'),
-      btn,
-      h('div', { style: 'height:8px' }),
-      retreat,
+      troopLine,
+      rollBtn,
+      stopBtn,
     );
     const host = h('div', { class: 'scene' }, card);
     document.getElementById('scene-root').appendChild(host);
 
     let rolling = false;
+    let finished = false;
+    let last = null;
+
+    const close = (payload) => {
+      if (finished) return;
+      finished = true;
+      host.remove();
+      resolve(payload);
+    };
+    xBtn.onclick = () => {
+      if (last && last.defenderTroops <= 0) {
+        host.remove();
+        finished = true;
+        onDone(last);
+        resolve(last);
+        return;
+      }
+      close(last);
+    };
+    stopBtn.onclick = () => close(last);
+
     const show = (rolls) => {
       atkDice.innerHTML = '';
       defDice.innerHTML = '';
-      atkDice.append(h('div', { class: 'dlg-sub' }, 'Atacante'), h('div', { style: 'display:flex;gap:6px' }, ...rolls.a.map((v) => h('div', { class: `die atk ${v === Math.max(...rolls.a) && !rolls.aWin ? 'lost' : ''}`, html: dieFace(v) }))));
-      defDice.append(h('div', { class: 'dlg-sub' }, 'Defensor'), h('div', { style: 'display:flex;gap:6px' }, ...rolls.d.map((v) => h('div', { class: `die def ${v === Math.min(...rolls.d) ? 'lost' : ''}`, html: dieFace(v) }))));
+      const bestA = Math.max(...rolls.a);
+      const worstD = Math.min(...rolls.d);
+      atkDice.append(
+        h('div', { class: 'dlg-sub' }, 'Atacante'),
+        h('div', { style: 'display:flex;gap:6px;justify-content:center' }, ...rolls.a.map((v) => h('div', { class: `die atk ${v === bestA ? '' : 'lost'}`, html: dieFace(v) }))),
+      );
+      defDice.append(
+        h('div', { class: 'dlg-sub' }, 'Defensor'),
+        h('div', { style: 'display:flex;gap:6px;justify-content:center' }, ...rolls.d.map((v) => h('div', { class: `die def ${v === worstD ? 'lost' : ''}`, html: dieFace(v) }))),
+      );
     };
-    btn.onclick = async () => {
-      if (rolling) return;
+
+    rollBtn.onclick = async () => {
+      if (rolling || finished) return;
       rolling = true;
-      btn.disabled = true;
-      const r = await onRoll();
-      show(r.rolls);
-      result.textContent = r.lostDef + r.lostAtk === 0 ? 'Sin bajas' : `−${r.lostDef} defensor · −${r.lostAtk} atacante`;
-      rolling = false;
-      btn.disabled = false;
-      if (r.attackerTroops <= 1) {
-        result.textContent = 'Te queda una sola tropa: no puedes seguir atacando.';
-        btn.disabled = true;
-        btn.textContent = 'Cerrar';
-        btn.onclick = () => done(r);
-        retreat.style.display = 'none';
-      } else if (r.defenderTroops <= 0) {
-        btn.textContent = '¡Conquistado! Elegir tropas';
-        btn.onclick = () => {
-          host.remove();
-          onDone(r);
-        };
-        retreat.style.display = 'none';
+      rollBtn.disabled = true;
+      try {
+        const r = await onRoll();
+        last = r;
+        show(r.rolls);
+        result.textContent = r.lostDef + r.lostAtk === 0 ? 'Sin bajas' : `−${r.lostDef} defensor · −${r.lostAtk} atacante`;
+        troopLine.textContent = `${r.attackerTroops} tropas atacan · ${r.defenderTroops} defienden`;
+
+        if (r.defenderTroops <= 0) {
+          // conquista: cerrar y pedir tropas de ocupación
+          result.textContent = '¡Territorio conquistado!';
+          rollBtn.textContent = 'Ocupar territorio';
+          rollBtn.disabled = false;
+          rollBtn.onclick = () => {
+            close(r);
+            onDone?.(r);
+          };
+          stopBtn.style.display = 'none';
+        } else if (r.attackerTroops <= 1) {
+          result.textContent = 'Te queda una sola tropa: fin del ataque';
+          rollBtn.textContent = 'Cerrar';
+          rollBtn.disabled = false;
+          rollBtn.onclick = () => close(r);
+          stopBtn.style.display = 'none';
+        } else {
+          rollBtn.textContent = 'Volver a tirar';
+          rollBtn.disabled = false;
+        }
+      } catch (err) {
+        result.textContent = 'No se pudo resolver la tirada';
+        rollBtn.textContent = 'Cerrar';
+        rollBtn.disabled = false;
+        rollBtn.onclick = () => close(last);
+      } finally {
+        rolling = false;
       }
     };
-    const done = (r) => {
-      host.remove();
-      resolve(r);
-    };
-    retreat.onclick = () => done(null);
   });
 }

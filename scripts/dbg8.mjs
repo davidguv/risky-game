@@ -1,0 +1,23 @@
+import { chromium } from 'playwright-core';
+const b = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
+const p = await b.newPage({ viewport: { width: 400, height: 820 } });
+const logs=[]; p.on('console', m=>{const t=m.text(); if(/TAP|rechazada/.test(t)) logs.push(t.slice(0,140));});
+await p.goto('http://127.0.0.1:8097/', { waitUntil: 'domcontentloaded' });
+await p.waitForTimeout(2200);
+await p.evaluate(() => { window.__risky.startSolo(2,'normal'); });
+await p.waitForTimeout(2400);
+await p.evaluate(() => {
+  const a = window.__risky, bd = a.board;
+  const orig = a.tapTerritory.bind(a);
+  a.tapTerritory = (id) => { console.log('TAP in', id, 'phase', a.state.phase, 'sel', a.selected, 'myTurn', a.myTurn, 'overlays', document.querySelectorAll('#scene-root > *').length); orig(id); console.log('TAP out sel', a.selected, 'attacking', a.attacking); };
+  a.autoReinforce();
+  const plan = (() => { let best=null; for (const [id,t] of Object.entries(a.state.territories)) { if (t.owner!==a.myId||t.troops<2) continue; for (const n of a.legalTargetsFor(id)) { const d=a.state.territories[n]; const sc=t.troops-d.troops*1.6; if(!best||sc>best.score) best={from:id,to:n,score:sc}; } } return best; })();
+  console.log('TAP plan', JSON.stringify(plan));
+  window.__plan = plan;
+  a.tapTerritory(plan.from);
+  a.tapTerritory(plan.to);
+});
+await p.waitForTimeout(3000);
+console.log(logs.join('\n'));
+console.log('final', JSON.stringify(await p.evaluate(()=>({attacking: window.__risky.attacking, choice: !!document.querySelector('#hud .choice-bar'), phase: window.__risky.state.phase}))));
+await b.close();

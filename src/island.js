@@ -1,13 +1,18 @@
-/* Generación del mundo Risk como una ISLA de casillas rombo (igual que Chesstopia):
-   ruido de valor suave → isla principal que ocupa el encuadre, islotes, lagos y climas.
-   Cada territorio ocupa una zona de varias casillas y se colorea por dueño. */
+/* Mundo del Risk en rejilla isométrica, derivado de la GEOGRAFÍA REAL:
+   1. La silueta de los continentes (Natural Earth, 1000×500) se rasteriza a casillas.
+   2. Cada casilla de tierra se asigna al territorio del Risk más cercano (Voronoi geográfico),
+      así los territorios que son vecinos en el tablero de mesa lo son también en pantalla.
+   3. Cada territorio recibe un clima por continente.
+   Resultado: se ve un mundo reconocible, en tiles rombo estilo Chesstopia, y la adyacencia
+   visual coincide con el grafo clásico. */
+import { LAND, MAP_W, MAP_H } from './world-map.js';
+import { TERR_POS } from './terr-pos.js';
+import { TERRITORIES, CONTINENT_OF, neighbors } from './board.js';
 
-export const GRID = 30; // casillas por lado (rejilla isométrica)
-export const TILE_W = 92;
-export const TILE_H = 46;
-export const TILE_DEPTH = 20;
-
-export const toScreen = (x, y, ox = 0, oy = 0) => ({ x: (x - y) * (TILE_W / 2) + ox, y: (x + y) * (TILE_H / 2) + oy });
+export const GRID = 64;
+export const TILE_W = 40;
+export const TILE_H = 20;
+export const TILE_DEPTH = 10;
 
 export function mulberry32(a) {
   return function () {
@@ -19,178 +24,504 @@ export function mulberry32(a) {
   };
 }
 
-const smooth = (t) => t * t * (3 - 2 * t);
-function valueNoise(seed, cell) {
-  const rnd = mulberry32(seed);
-  const n = Math.ceil(GRID / cell) + 3;
-  const grid = Array.from({ length: n * n }, rnd);
-  const at = (i, j) => grid[Math.min(n - 1, Math.max(0, j)) * n + Math.min(n - 1, Math.max(0, i))];
-  return (x, y) => {
-    const fx = x / cell;
-    const fy = y / cell;
-    const i = Math.floor(fx);
-    const j = Math.floor(fy);
-    const tx = smooth(fx - i);
-    const ty = smooth(fy - j);
-    const a = at(i, j) * (1 - tx) + at(i + 1, j) * tx;
-    const b = at(i, j + 1) * (1 - tx) + at(i + 1, j + 1) * tx;
-    return a * (1 - ty) + b * ty;
-  };
-}
+export const toScreen = (x, y) => ({ x: (x - y) * (TILE_W / 2), y: (x + y) * (TILE_H / 2) });
 
-/** Climas por zona de la isla: prado central, desierto al oeste, jungla al sur, nieve al norte, roca al este. */
-const CLIMATE_AT = (nx, ny, rnd) => {
-  const dx = nx - 0.5;
-  const dy = ny - 0.5;
-  const n = rnd();
-  if (ny < 0.22 + n * 0.06) return 'snow';
-  if (nx < 0.24 + n * 0.05) return 'desert';
-  if (ny > 0.78 - n * 0.05) return 'jungle';
-  if (nx > 0.78 - n * 0.05) return 'stone';
-  if (Math.hypot(dx, dy) > 0.3) return n > 0.5 ? 'isles' : 'meadow';
-  return dy > 0.08 ? 'jungle' : 'meadow';
+export const CLIMATE_BY_CONTINENT = {
+  NA: 'snow',
+  SA: 'jungle',
+  EU: 'meadow',
+  AF: 'desert',
+  AS: 'stone',
+  OC: 'isles',
 };
 
-/**
- * Genera un mundo de islas con territorios por semilla.
- * Devuelve { tiles, territories, seed } con 42 territorios contiguos de casillas.
- */
-export function generateIsland(seed, territoryCount = 42) {
-  const rnd = mulberry32(seed);
-  const noise = valueNoise(seed, 7);
-  const detail = valueNoise(seed + 91, 3);
-
-  const tiles = new Array(GRID * GRID);
-  const idx = (x, y) => y * GRID + x;
-
-  for (let y = 0; y < GRID; y++) {
-    for (let x = 0; x < GRID; x++) {
-      const nx = x / (GRID - 1);
-      const ny = y / (GRID - 1);
-      // isla central que ocupa casi todo el encuadre, con costa irregular
-      const d = Math.hypot(nx - 0.5, (ny - 0.5) * 1.06);
-      const coast = 0.5 + (noise(x, y) - 0.5) * 0.16 + (detail(x, y) - 0.5) * 0.03;
-      // la isla es ancha: se permite costa irregular pero nunca corta el centro
-      const isLand = d < coast;
-      // islotes fuera de la isla principal
-      const islet = !isLand && d > 0.5 && d < 0.72 && detail(x, y) > 0.84;
-      const lake = isLand && d < 0.3 && detail(x, y) < 0.1;
-      if (!isLand && !islet) tiles[idx(x, y)] = { type: 'water', climate: null, region: -1 };
-      else if (lake) tiles[idx(x, y)] = { type: 'water', climate: null, region: -1 };
-      else {
-        const h = detail(x, y) + noise(x, y) * 0.6;
-        const type = h > 0.92 ? 'mountain' : h > 0.68 ? 'forest' : 'grass';
-        tiles[idx(x, y)] = { type, climate: CLIMATE_AT(nx, ny, () => detail(x, y)), region: -1 };
-      }
-    }
+/* ---------------------------------------------------------------- silueta */
+const NUM = /-?\d+(?:\.\d+)?/g;
+function parseLand(d) {
+  const rings = [];
+  for (const part of d.split('M').slice(1)) {
+    const nums = part.match(NUM)?.map(Number) ?? [];
+    const ring = [];
+    for (let i = 0; i + 1 < nums.length; i += 2) ring.push([nums[i], nums[i + 1]]);
+    if (ring.length > 3) rings.push(ring);
   }
-
-  // zonas de territorio: semillas de crecimiento (Voronoi por BFS desde semillas repartidas)
-  const land = tiles.map((t, i) => (t.type !== 'water' ? i : -1)).filter((i) => i >= 0);
-  const seeds = pickSeeds(land, territoryCount, rnd, idx);
-  const regions = growRegions(tiles, seeds, territoryCount);
-  for (let i = 0; i < tiles.length; i++) tiles[i].region = regions[i];
-
-  const territories = buildTerritoryMeta(regions, territoryCount, tiles, idx, rnd);
-  return { tiles, territories, seed, grid: GRID };
+  return rings;
 }
 
-function pickSeeds(land, count, rnd, idx) {
-  // farthest-point sampling: semillas bien repartidas por la isla
-  const seeds = [land[Math.floor(rnd() * land.length)]];
-  while (seeds.length < count) {
-    let best = -1;
-    let bestD = -1;
-    for (const i of land) {
-      let d = Infinity;
-      for (const s of seeds) {
-        const a = { x: i % GRID, y: Math.floor(i / GRID) };
-        const b = { x: s % GRID, y: Math.floor(s / GRID) };
-        d = Math.min(d, Math.hypot(a.x - b.x, a.y - b.y));
-      }
-      if (d > bestD) {
-        bestD = d;
-        best = i;
-      }
+function inPolygon(rings, x, y) {
+  for (const ring of rings) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i];
+      const [xj, yj] = ring[j];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
     }
-    seeds.push(best);
-    if (bestD < 1.2) break;
+    if (inside) return true;
   }
-  void idx;
-  return seeds;
+  return false;
 }
 
-function growRegions(tiles, seeds, count) {
-  const owner = new Array(tiles.length).fill(-1);
-  const size = new Array(count).fill(0);
-  seeds.forEach((s, k) => {
-    owner[s] = k % count;
-    size[k % count] += 1;
+/** Casillas de tierra/mar a partir de la silueta real. */
+function rasterize(rings) {
+  const land = new Uint8Array(GRID * GRID);
+  for (let gy = 0; gy < GRID; gy++) {
+    for (let gx = 0; gx < GRID; gx++) {
+      const wx = ((gx + 0.5) / GRID) * MAP_W;
+      const wy = ((gy + 0.5) / GRID) * MAP_H;
+      land[gy * GRID + gx] = inPolygon(rings, wx, wy) ? 1 : 0;
+    }
+  }
+  return land;
+}
+
+/* ---------------------------------------------------------------- territorios */
+/** Semilla de cada territorio en coordenadas de rejilla. */
+function seeds() {
+  return TERRITORIES.map((t) => {
+    const [wx, wy] = TERR_POS[t.id];
+    return {
+      id: t.id,
+      continent: t.continent,
+      gx: (wx / MAP_W) * GRID - 0.5,
+      gy: (wy / MAP_H) * GRID - 0.5,
+    };
   });
-  const target = Math.ceil(tiles.filter((t) => t.type !== 'water').length / count) + 2;
-  const queue = seeds.map((s, k) => ({ i: s, r: k % count }));
-  let head = 0;
-  while (head < queue.length) {
-    const { i, r } = queue[head++];
-    if (size[r] >= target) continue;
+}
+
+/**
+ * Asigna cada casilla de tierra a un territorio: Voronoi geográfico, con penalización suave
+ * para territorios de otro continente (evita que Asia se coma Europa por cercanía).
+ */
+function assignRegions(land, seedsList) {
+  // Crecimiento por turnos desde las semillas: en cada vuelta cada región reclama su casilla
+  // libre más cercana, con tope de tamaño. Sale un reparto equilibrado y contiguo.
+  const owner = new Int16Array(GRID * GRID).fill(-1);
+  const size = new Array(seedsList.length).fill(0);
+  // cuota por continente: proporcional a la tierra que ocupa en el mapa
+  const landByCont = {};
+  let totalLand = 0;
+  for (let gy = 0; gy < GRID; gy++) {
+    for (let gx = 0; gx < GRID; gx++) {
+      const i = gy * GRID + gx;
+      if (!land[i]) continue;
+      // continente de la semilla más cercana
+      let best = 0;
+      let bestD = Infinity;
+      for (let s2 = 0; s2 < seedsList.length; s2++) {
+        const d = (seedsList[s2].gx - gx) ** 2 + (seedsList[s2].gy - gy) ** 2;
+        if (d < bestD) {
+          bestD = d;
+          best = s2;
+        }
+      }
+      const c = seedsList[best].continent;
+      landByCont[c] = (landByCont[c] ?? 0) + 1;
+      totalLand += 1;
+    }
+  }
+  const contCount = {};
+  for (const sd of seedsList) contCount[sd.continent] = (contCount[sd.continent] ?? 0) + 1;
+  // cuota mínima para que ningún territorio quede raquítico
+  const minCell = Math.max(8, Math.round(totalLand / seedsList.length * 0.5));
+  const quota = (r) => Math.max(minCell, Math.round(((landByCont[seedsList[r].continent] ?? totalLand / 6) / contCount[seedsList[r].continent]) * 1.05));
+  const target = Math.round(totalLand / seedsList.length);
+  seedsList.forEach((sd, i) => {
+    const gx = Math.max(0, Math.min(GRID - 1, Math.round(sd.gx)));
+    const gy = Math.max(0, Math.min(GRID - 1, Math.round(sd.gy)));
+    const idx = gy * GRID + gx;
+    if (owner[idx] === -1) {
+      owner[idx] = i;
+      size[i] += 1;
+    }
+  });
+  // cola de frontera por región
+  const frontier = seedsList.map(() => []);
+  const pushFrontier = (r, i) => {
     const x = i % GRID;
     const y = Math.floor(i / GRID);
-    for (const [dx, dy] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ]) {
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = x + dx;
       const ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
-      const j = ny * GRID + nx;
-      if (tiles[j].type === 'water' || owner[j] !== -1) continue;
-      if (size[r] >= target) break;
-      owner[j] = r;
-      size[r] += 1;
-      queue.push({ i: j, r });
+      const k = ny * GRID + nx;
+      if (land[k] && owner[k] === -1) frontier[r].push(k);
     }
+  };
+  seedsList.forEach((_, i) => {
+    for (let k = 0; k < owner.length; k++) if (owner[k] === i) pushFrontier(i, k);
+  });
+  let guard = 0;
+  while (guard++ < 4000) {
+    let progressed = false;
+    for (let r = 0; r < seedsList.length; r++) {
+      if (size[r] >= quota(r)) continue;
+      let claimed = false;
+      while (frontier[r].length && !claimed) {
+        const k = frontier[r].pop();
+        if (owner[k] !== -1 || !land[k]) continue;
+        owner[k] = r;
+        size[r] += 1;
+        pushFrontier(r, k);
+        claimed = true;
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
   }
-  // regiones que no han llegado al objetivo se quedan pequeñas: es aceptable (islotes) pero
-  // se evita que queden casillas sueltas sin región fusionándolas con la vecina dominante
-  for (let k = 0; k < count; k++) {
-    if (size[k] > 0) continue;
-    // región vacía: no asigna casillas
-    size[k] = 0;
+  // casillas huérfanas: al vecino ocupado más cercano
+  for (let i = 0; i < owner.length; i++) {
+    if (!land[i] || owner[i] !== -1) continue;
+    const x = i % GRID;
+    const y = Math.floor(i / GRID);
+    let best = -1;
+    let bestD = Infinity;
+    for (let s = 0; s < seedsList.length; s++) {
+      const d = (seedsList[s].gx - x) ** 2 + (seedsList[s].gy - y) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = s;
+      }
+    }
+    owner[i] = best;
   }
   return owner;
 }
 
-function buildTerritoryMeta(regions, count, tiles, idx, rnd) {
-  const byRegion = Array.from({ length: count }, () => []);
-  regions.forEach((r, i) => {
-    if (r >= 0) byRegion[r].push(i);
-  });
-  const meta = [];
-  for (let r = 0; r < count; r++) {
-    const cells = byRegion[r];
-    if (!cells.length) continue;
-    let sx = 0;
-    let sy = 0;
-    for (const i of cells) {
-      sx += i % GRID;
-      sy += Math.floor(i / GRID);
+/** Une islotes sueltos al territorio de tierra más cercano para que no queden zonas de 1 casilla. */
+function growIsolated(land, owner, seedsList) {
+  for (let pass = 0; pass < 3; pass++) {
+    for (let gy = 0; gy < GRID; gy++) {
+      for (let gx = 0; gx < GRID; gx++) {
+        const i = gy * GRID + gx;
+        if (!land[i] || owner[i] >= 0) continue;
+        let best = -1;
+        let bestD = Infinity;
+        for (let s = 0; s < seedsList.length; s++) {
+          const d = (seedsList[s].gx - gx) ** 2 + (seedsList[s].gy - gy) ** 2;
+          if (d < bestD) {
+            bestD = d;
+            best = s;
+          }
+        }
+        owner[i] = best;
+      }
     }
-    meta.push({
-      id: cells[0],
-      cells,
-      cx: sx / cells.length,
-      cy: sy / cells.length,
-      capital: cells[Math.floor(rnd() * cells.length)],
-    });
   }
-  void idx;
-  void tiles;
-  return meta;
 }
 
-/** Vecinos de un territorio (comparten al menos una casilla). */
+/**
+ * Corrige la topología para que la adyacencia visual coincida con el grafo clásico:
+ * por cada arista que el dibujo no muestra, se talla un paso de tierra de una casilla entre
+ * ambos territorios (como los pasos marítimos del Risk de mesa). Es determinista y converge.
+ */
+function bridgeAdjacency(land, owner, territories, byId, maxPass = 60) {
+  for (let pass = 0; pass < maxPass; pass++) {
+    const visual = visualAdj(owner);
+    const missing = [];
+    for (const t of territories) {
+      const r = byId.get(t.id);
+      for (const n of neighbors(t.id)) {
+        const nr = byId.get(n);
+        if (nr === undefined) continue;
+        if (!visual[r]?.has(nr)) missing.push([r, nr]);
+      }
+    }
+    // las aristas son simétricas: deduplica
+    const seen = new Set();
+    const todo = missing.filter(([a, b]) => {
+      const k = a < b ? a + ':' + b : b + ':' + a;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    if (!todo.length) return true;
+    let carved = 0;
+    for (const [a, b] of todo) {
+      carved += carveBridge(land, owner, a, b) ? 1 : 0;
+    }
+    if (!carved) {
+      // último recurso: rellenar el mar que separa ambos territorios (mar interior navegable)
+      let widened = 0;
+      for (const [a, b] of todo) if (widenSea(land, owner, a, b)) widened += 1;
+      if (!widened) return false;
+    }
+  }
+  return false;
+}
+
+/** Rellena una franja de mar alrededor de dos regiones para que se toquen. */
+function widenSea(land, owner, a, b) {
+  let changed = false;
+  for (let i = 0; i < owner.length; i++) {
+    if (owner[i] !== a && owner[i] !== b) continue;
+    const x = i % GRID;
+    const y = Math.floor(i / GRID);
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
+        const j = ny * GRID + nx;
+        if (owner[j] >= 0) continue;
+        // solo si esa casilla de mar toca la OTRA región: es el paso justo
+        let touches = false;
+        for (let ey = -1; ey <= 1 && !touches; ey++) {
+          for (let ex = -1; ex <= 1; ex++) {
+            const ox = nx + ex;
+            const oy = ny + ey;
+            if (ox < 0 || oy < 0 || ox >= GRID || oy >= GRID) continue;
+            const other = owner[oy * GRID + ox];
+            if (other === (owner[i] === a ? b : a)) {
+              touches = true;
+              break;
+            }
+          }
+        }
+        if (touches) {
+          land[j] = 1;
+          owner[j] = owner[i];
+          changed = true;
+        }
+      }
+    }
+  }
+  return changed;
+}
+
+/** Adyacencia entre regiones mirando las casillas (4-vecinos + diagonal para pasos estrechos). */
+function visualAdj(owner) {
+  const adj = [];
+  const n = Math.max(...owner) + 1;
+  for (let i = 0; i < n; i++) adj.push(new Set());
+  const reg = (x, y) => (x < 0 || y < 0 || x >= GRID || y >= GRID ? -1 : owner[y * GRID + x]);
+  for (let y = 0; y < GRID; y++) {
+    for (let x = 0; x < GRID; x++) {
+      const a = reg(x, y);
+      if (a < 0) continue;
+      for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
+        const b = reg(x + dx, y + dy);
+        if (b >= 0 && b !== a) {
+          adj[a].add(b);
+          adj[b].add(a);
+        }
+      }
+    }
+  }
+  return adj;
+}
+
+/** Tallar un istmo de una casilla entre dos regiones (elige el par de casillas más cercano). */
+function carveBridge(land, owner, a, b) {
+  // casillas de cada región (una sola pasada)
+  const A = [];
+  const B = [];
+  for (let i = 0; i < owner.length; i++) {
+    if (owner[i] === a) A.push(i);
+    else if (owner[i] === b) B.push(i);
+  }
+  if (!A.length || !B.length) return false;
+  let best = null;
+  for (const i of A) {
+    const ax = i % GRID;
+    const ay = Math.floor(i / GRID);
+    for (const j of B) {
+      const bx = j % GRID;
+      const by = Math.floor(j / GRID);
+      const d = Math.abs(ax - bx) + Math.abs(ay - by);
+      if (d <= 6 && (!best || d < best.d)) best = { i, j, ax, ay, bx, by, d };
+    }
+  }
+  if (!best) return false;
+  // rellena TODO el segmento entre ambas casillas (istmo) y lo reparte por cercanía
+  const steps = Math.max(Math.abs(best.bx - best.ax), Math.abs(best.by - best.ay));
+  let changed = false;
+  for (let s = 1; s < steps; s++) {
+    const t = s / steps;
+    const x = Math.round(best.ax + (best.bx - best.ax) * t);
+    const y = Math.round(best.ay + (best.by - best.ay) * t);
+    const idx = y * GRID + x;
+    if (owner[idx] === a || owner[idx] === b) continue;
+    land[idx] = 1;
+    owner[idx] = t < 0.5 ? a : b;
+    changed = true;
+  }
+  return changed;
+}
+
+/** Genera el mundo completo. `seed` se conserva por interfaz, el mapa es geográfico y estable. */
+/**
+ * Refuerzo final, determinista: para cada arista del grafo que el dibujo no consigue mostrar,
+ * añade al territorio una casilla adyacente al otro (aunque sea de mar), marcada como `bridge`.
+ * Así lo que se ve siempre toca a lo que se puede atacar.
+ */
+function ensureVisualAdjacency(land, owner, territories) {
+  const byId = new Map(territories.map((t, i) => [t.id, i]));
+  for (const t of territories) {
+    const r = byId.get(t.id);
+    for (const n of neighbors(t.id)) {
+      const nr = byId.get(n);
+      if (nr === undefined || nr === r) continue;
+      if (touch(owner, r, nr)) continue;
+      carvePath(owner, r, nr);
+    }
+  }
+}
+
+/**
+ * Abre un paso de una casilla entre dos regiones por el camino más corto:
+ * toma una casilla de `a` y le da a `a` la casilla intermedia (aunque hoy sea de otro dueño),
+ * de modo que el dibujo muestre la frontera que las reglas ya permiten.
+ */
+function carvePath(owner, a, b) {
+  // BFS desde `a` hasta la primera casilla de `b`, moviéndose por cualquier casilla
+  const prev = new Int32Array(owner.length).fill(-2);
+  const queue = [];
+  for (let i = 0; i < owner.length; i++) {
+    if (owner[i] === a) {
+      prev[i] = -1;
+      queue.push(i);
+    }
+  }
+  let target = -1;
+  for (let head = 0; head < queue.length && target < 0; head++) {
+    const cur = queue[head];
+    const x = cur % GRID;
+    const y = Math.floor(cur / GRID);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
+      const k = ny * GRID + nx;
+      if (prev[k] !== -2) continue;
+      prev[k] = cur;
+      if (owner[k] === b) {
+        target = k;
+        break;
+      }
+      if (queue.length < 20000) queue.push(k);
+    }
+  }
+  if (target < 0) return false;
+  // recorre el camino hacia atrás y cede a `a` las casillas intermedias
+  let cur = prev[target];
+  let guard = 0;
+  while (cur >= 0 && owner[cur] !== a && guard++ < 200) {
+    owner[cur] = a;
+    cur = prev[cur];
+  }
+  return true;
+}
+
+/**
+ * Equilibra el tamaño de las regiones: las que superan mucho la media ceden casillas
+ * del borde (las que tocan a una vecina pequeña) hasta acercarse. Conserva la adyacencia.
+ */
+function balanceRegions(owner, count, maxRatio = 1.55) {
+  const size = new Array(count).fill(0);
+  for (let i = 0; i < owner.length; i++) if (owner[i] >= 0) size[owner[i]] += 1;
+  const total = size.reduce((a, b) => a + b, 0);
+  const avg = total / count;
+  const cap = Math.round(avg * maxRatio);
+  for (let pass = 0; pass < 200; pass++) {
+    let moved = 0;
+    for (let r = 0; r < count; r++) {
+      if (size[r] <= cap) continue;
+      // casillas del borde de r que tocan a una vecina más pequeña que la media
+      for (let i = 0; i < owner.length && size[r] > cap; i++) {
+        if (owner[i] !== r) continue;
+        const x = i % GRID;
+        const y = Math.floor(i / GRID);
+        let best = -1;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
+          const n = owner[ny * GRID + nx];
+          if (n < 0 || n === r) continue;
+          if (size[n] >= cap) continue;
+          if (best < 0 || size[n] < size[best]) best = n;
+        }
+        if (best >= 0) {
+          owner[i] = best;
+          size[r] -= 1;
+          size[best] += 1;
+          moved += 1;
+        }
+      }
+    }
+    if (!moved) break;
+  }
+}
+
+function touch(owner, a, b) {
+  for (let i = 0; i < owner.length; i++) {
+    if (owner[i] !== a) continue;
+    const x = i % GRID;
+    const y = Math.floor(i / GRID);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
+      if (owner[ny * GRID + nx] === b) return true;
+    }
+  }
+  return false;
+}
+
+export function generateIsland(seed = 1) {
+  void seed;
+  const rings = parseLand(LAND);
+  const land = rasterize(rings);
+  const seedsList = seeds();
+  const owner = assignRegions(land, seedsList);
+  growIsolated(land, owner, seedsList);
+  const byId = new Map(TERRITORIES.map((t, i) => [t.id, i]));
+  const territoriesProbe = TERRITORIES.map((t, idx) => ({ id: t.id }));
+  bridgeAdjacency(land, owner, territoriesProbe, byId);
+
+  const tiles = new Array(GRID * GRID);
+  for (let i = 0; i < tiles.length; i++) {
+    const x = i % GRID;
+    const y = Math.floor(i / GRID);
+    if (!land[i]) {
+      tiles[i] = { type: 'water', climate: null, region: -1 };
+      continue;
+    }
+    const r = owner[i];
+    const continent = seedsList[r].continent;
+    // relieve por ruido estable según la posición
+    const h = Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1;
+    const type = h > 0.88 ? 'mountain' : h > 0.62 ? 'forest' : 'grass';
+    tiles[i] = { type, climate: CLIMATE_BY_CONTINENT[continent], region: r };
+  }
+
+  // metadatos por territorio
+  ensureVisualAdjacency(land, owner, TERRITORIES);
+  balanceRegions(owner, TERRITORIES.length);
+
+  const territories = TERRITORIES.map((t, idx) => {
+    const cells = [];
+    for (let i = 0; i < tiles.length; i++) if (tiles[i].region === idx) cells.push(i);
+    let sx = 0;
+    let sy = 0;
+    for (const c of cells) {
+      sx += c % GRID;
+      sy += Math.floor(c / GRID);
+    }
+    return {
+      id: t.id,
+      continent: t.continent,
+      cells,
+      cx: cells.length ? sx / cells.length : 0,
+      cy: cells.length ? sy / cells.length : 0,
+      capital: cells[Math.floor(cells.length / 2)] ?? 0,
+    };
+  });
+
+  return { tiles, territories, seed, grid: GRID, land };
+}
+
+/** Adyacencia visual (casillas que se tocan). Se usa solo para diagnóstico. */
 export function regionNeighbors(territories) {
   const cellToRegion = new Map();
   territories.forEach((t, r) => t.cells.forEach((c) => cellToRegion.set(c, r)));
@@ -198,13 +529,11 @@ export function regionNeighbors(territories) {
   for (const [cell, r] of cellToRegion) {
     const x = cell % GRID;
     const y = Math.floor(cell / GRID);
-    for (const [dx, dy] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ]) {
-      const n = cellToRegion.get((y + dy) * GRID + (x + dx));
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
+      const n = cellToRegion.get(ny * GRID + nx);
       if (n !== undefined && n !== r) {
         adj[r].add(n);
         adj[n].add(r);
@@ -213,3 +542,26 @@ export function regionNeighbors(territories) {
   }
   return adj;
 }
+
+/** ¿Coincide la adyacencia visual con el grafo del Risk? Devuelve las discrepancias. */
+export function adjacencyReport(territories) {
+  const visual = regionNeighbors(territories);
+  const byId = new Map(territories.map((t, i) => [t.id, i]));
+  const missing = [];
+  const extra = [];
+  for (const t of territories) {
+    const r = byId.get(t.id);
+    const expect = new Set(neighbors(t.id));
+    for (const n of expect) {
+      const nr = byId.get(n);
+      if (!visual[r]?.has(nr)) missing.push(`${t.id}~${n}`);
+    }
+    for (const nr of visual[r] ?? []) {
+      const nid = territories[nr].id;
+      if (!expect.has(nid)) extra.push(`${t.id}~${nid}`);
+    }
+  }
+  return { missing, extra };
+}
+
+export { CONTINENT_OF };

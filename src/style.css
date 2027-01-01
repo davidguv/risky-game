@@ -676,3 +676,31 @@ p {
     pointer-events: auto;
   }
 }
+
+/* ---------- elección rápida sobre el mapa (sin modales) ---------- */
+.choice-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 0 2px;
+  animation: up 0.18s ease-out;
+}
+.choice-title {
+  font-weight: 800;
+  font-size: 13px;
+  text-align: center;
+  white-space: pre-line;
+  line-height: 1.25;
+  opacity: 0.95;
+}
+.choice-bar {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+.choice-bar .btn {
+  flex: 1;
+  min-height: 42px;
+  border-radius: 14px;
+}

@@ -1,9 +1,12 @@
 /* Tablero isométrico con PixiJS, con la técnica de Chesstopia: cada casilla es un rombo con canto
    de tierra, el agua va en rombos debajo y los territorios se colorean por dueño. */
 import { Application, Container, Graphics, Sprite, Text, TextStyle } from 'pixi.js';
-import { makeGrainTexture, buildShadows, WaterFx, buildCoastLight } from './fx.js';
+import { makeGrainTexture, buildShadows, WaterFx } from './fx.js';
+import { makeArmy } from './soldier.js';
+import { playClash, burst } from './clash.js';
 import { GRID, TILE_W, TILE_H, TILE_DEPTH, toScreen, generateIsland, regionNeighbors, mulberry32 } from './island.js';
 import { COLORS } from './rules.js';
+import { syncAdjacency } from './board.js';
 
 const HW = TILE_W / 2;
 const HH = TILE_H / 2;
@@ -112,7 +115,8 @@ export class Board {
     this.marks = new Container();
     this.units = new Container();
     this.labels = new Container();
-    this.world.addChild(this.seaBg, this.shadowLayer, this.waterFxLayer, this.terrain, this.marks, this.units, this.labels);
+    this.fx = new Container();
+    this.world.addChild(this.seaBg, this.shadowLayer, this.waterFxLayer, this.terrain, this.marks, this.units, this.labels, this.fx);
     this.waterFx = new WaterFx(this.waterFxLayer);
     this.buildWorld(Math.floor(Math.random() * 2 ** 31));
     this.bindInput();
@@ -134,6 +138,12 @@ export class Board {
     this.regionOfCell = new Int16Array(w.tiles.length).fill(-1);
     w.territories.forEach((t, r) => t.cells.forEach((c) => (this.regionOfCell[c] = r)));
     this.territories = w.territories;
+    // ÚNICA fuente de verdad: las reglas usan exactamente la vecindad que se ve en el tablero.
+    const pairs = [];
+    this.territories.forEach((t, r) => {
+      for (const n of this.adjacent[r] ?? []) pairs.push([t.id, this.territories[n].id]);
+    });
+    syncAdjacency(pairs);
 
     const rnd = mulberry32(seed ^ 0x9e3779b9);
     const water = new Graphics();
@@ -205,10 +215,6 @@ export class Board {
     const sunPos = toScreen(2, 2);
     if (this.waterFx.sun) this.waterFx.sun.position.set(sunPos.x, sunPos.y);
 
-    this.coastLight = buildCoastLight(
-      w.territories.map((t) => t.cells.map((cell) => [cell % GRID, Math.floor(cell / GRID)])),
-    );
-    this.terrain.addChild(this.coastLight);
 
     const grain = new Sprite(makeGrainTexture(Math.round(bounds.w * 1.4) || 512, Math.round(bounds.h * 1.4) || 512, 7));
     grain.anchor.set(0.5);
@@ -227,6 +233,11 @@ export class Board {
     this.units.removeChildren().forEach((c) => c.destroy());
   }
 
+  /** Proyección rejilla → mundo Pixi (la misma que usa el dibujo). */
+  screenOf(gx, gy) {
+    return toScreen(gx, gy);
+  }
+
   /** Caja de la tierra en coordenadas del mundo (para colocar grano y mar). */
   landBounds() {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -239,6 +250,7 @@ export class Board {
         maxY = Math.max(maxY, p.y + HH + TILE_DEPTH);
       }
     }
+    if (!Number.isFinite(minX)) return { minX: 0, maxX: 1, minY: 0, maxY: 1, cx: 0, cy: 0, w: 1, h: 1 };
     return { minX, maxX, minY, maxY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, w: maxX - minX, h: maxY - minY };
   }
 
@@ -331,30 +343,33 @@ export class Board {
   paintUnits() {
     this.units.removeChildren().forEach((c) => c.destroy());
     if (!this.state) return;
-    this.unitsCreated = 0;
+    this.armyByTerritory = new Map();
     this.territories.forEach((t, r) => {
       const st = this.state.territories[t.id];
       if (!st?.owner || st.troops <= 0) return;
       const p = this.centerOf(r);
       const oc = this.ownerColor(st.owner);
-      const u = new Container();
-      const shadow = new Graphics();
-      shadow.ellipse(0, 13, 18, 7).fill({ color: 0x0b1a2a, alpha: 0.2 });
-      const flag = new Graphics();
-      flag.poly([-16, -2, 16, -2, 14, -26, -14, -26]).fill(oc.dark);
-      flag.poly([-16, -2, 16, -2, 14, -26, -14, -26]).stroke({ width: 3, color: oc.light });
-      flag.poly([-14, -26, 14, -26, 14, -21, -14, -21]).fill(oc.light);
-      flag.rect(-1.8, -36, 3.6, 11).fill('#5a3a1d');
-      flag.circle(0, -37, 3.8).fill(0xf6c92e);
-      const txt = new Text({ text: String(st.troops), style: new TextStyle({ fontSize: 15, fontFamily: 'Baloo 2, system-ui', fontWeight: '800', fill: '#ffffff', stroke: { color: oc.dark, width: 3 } }) });
-      txt.anchor.set(0.5);
-      txt.position.set(0, -15);
-      txt.resolution = 2;
-      u.addChild(shadow, flag, txt);
-      u.position.set(p.x, p.y);
-      u.scale.set(0.95);
-      this.units.addChild(u);
+      const army = makeArmy(oc, st.troops);
+      // una fila de soldados sobresale hacia arriba: se ancla a los pies
+      army.position.set(p.x, p.y + 4);
+      army.scale.set(1.15);
+      army.eventMode = 'none';
+      this.units.addChild(army);
+      this.armyByTerritory.set(t.id, army);
     });
+  }
+
+  /** Escenifica un ataque entre dos territorios (sin dados, con tropas moviéndose). */
+  async animateClash(fromId, toId, result) {
+    const rFrom = this.territories.findIndex((t) => t.id === fromId);
+    const rTo = this.territories.findIndex((t) => t.id === toId);
+    if (rFrom < 0 || rTo < 0 || !this.state) return;
+    const a = this.centerOf(rFrom);
+    const b = this.centerOf(rTo);
+    const from = { x: a.x, y: a.y, color: this.ownerColor(this.state.territories[fromId].owner), troops: this.state.territories[fromId].troops };
+    const to = { x: b.x, y: b.y, color: this.ownerColor(this.state.territories[toId].owner), troops: this.state.territories[toId].troops };
+    await playClash(this.fx, from, to, result);
+    if (result.conquer) await burst(this.fx, b.x, b.y - 6, 0xffe066, 12);
   }
 
   /* ------------------------------------------------------------ interacción */
@@ -458,16 +473,8 @@ export class Board {
     const w = this.host.clientWidth || 800;
     const h = this.host.clientHeight || 600;
     // encuadre sobre la tierra real, no sobre la rejilla completa (si no, sobra océano)
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const t of this.territories) {
-      for (const cell of t.cells) {
-        const p = toScreen(cell % GRID, Math.floor(cell / GRID));
-        minX = Math.min(minX, p.x - HW);
-        maxX = Math.max(maxX, p.x + HW);
-        minY = Math.min(minY, p.y - HH);
-        maxY = Math.max(maxY, p.y + HH + TILE_DEPTH);
-      }
-    }
+    const b = this.landBounds();
+    let minX = b.minX, maxX = b.maxX, minY = b.minY, maxY = b.maxY;
     const spanX = maxX - minX;
     const spanY = maxY - minY;
     const cx = (minX + maxX) / 2;
@@ -476,13 +483,21 @@ export class Board {
     const padX = 24;
     const padTop = 96;
     const padBottom = 120;
-    const fitZoom = Math.min((w - padX * 2) / spanX, (h - padTop - padBottom) / spanY);
-    this.minZoom = fitZoom * 0.85;
-    this.maxZoom = 2.8;
+    const availW = Math.max(120, w - padX * 2);
+    const availH = Math.max(120, h - padTop - padBottom);
+    // Si el mapa es mucho más ancho que el hueco (móvil vertical), se prima el ancho y se
+    // encuadra a la altura de la masa central: se juega con zoom y paneo, no con todo diminuto.
+    const byWidth = availW / spanX;
+    const fitZoom = spanX / spanY > (availW / availH) * 1.35
+      ? byWidth * 1.12
+      : Math.min(byWidth, availH / spanY);
+    this.minZoom = byWidth * 0.9;
+    this.maxZoom = 3.2;
     if (!this.didFit) {
       this.cam.zoom = fitZoom;
       this.cam.x = w / 2 - cx * this.cam.zoom;
-      this.cam.y = padTop + (h - padTop - padBottom) / 2 - cy * this.cam.zoom;
+      // centra en el área libre (entre HUD y bandeja), no en la pantalla completa
+      this.cam.y = padTop + availH / 2 - cy * this.cam.zoom;
       this.didFit = true;
     }
   }
