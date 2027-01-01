@@ -53,3 +53,9 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
   Medido: agua global 69,7 % -> 61,8 %, y en pantalla la tierra visible pasa del 40-46 % al
   55-57 %. Probado con 3 casillas (53-61 %, más variable) y se dejó en 2 por estabilidad.
 - `scripts/medir-tierra.mjs`: mide qué porcentaje de la pantalla es tierra (medida, no impresión).
+
+## Hecho (tanda 18:46)
+- Soldados animados en reposo: avanzan su fotograma de `idle` y respiran. Bug encontrado al
+  medirlo: se trataba el deltaTime de Pixi como milisegundos cuando va en FRAMES, así que la
+  animación no avanzaba nunca.
+- `scripts/medir-idle.mjs`: comprueba que los fotogramas cambian y que la altura varía.

@@ -775,6 +775,10 @@ export class Board {
     const sp = new Sprite(tira.frame(0));
     sp.anchor.set(0.5, 1);
     sp.scale.set(30 / 77);
+    // se apunta el sprite y su desfase: la animación de reposo se lleva desde tick()
+    sp.__idle = { tira, fase: Math.random() * Math.PI * 2, base: sp.y };
+    this.__soldadosIdle = this.__soldadosIdle ?? [];
+    this.__soldadosIdle.push(sp);
     c.addChild(sp);
 
     // contador grande con borde: es el dato que se mira al decidir un ataque
@@ -798,6 +802,7 @@ export class Board {
 
   paintUnits() {
     this.units.removeChildren().forEach((c) => c.destroy());
+    this.__soldadosIdle = [];
     if (!this.state) return;
     this.armyByTerritory = new Map();
     this.territories.forEach((t, r) => {
@@ -1300,8 +1305,33 @@ export class Board {
     this.fitInfo = { fitZoom, box: b, availW, availH };
   }
 
+  /**
+   * Animación de reposo de los soldados: avanzan su fotograma de `idle` y respiran (suben y
+   * bajan un píxel). Antes estaban congelados en el primer fotograma y parecían recortes
+   * pegados al mapa. Cada soldado lleva su propio desfase para que no marchen al unísono.
+   */
+  animarSoldados(dt) {
+    const lista = this.__soldadosIdle;
+    if (!lista?.length) return;
+    // OJO: el `dt` que llega es deltaTime de Pixi, que va en FRAMES (~1 por fotograma a 60 fps),
+    // no en milisegundos. Tratarlo como ms dejaba la animación congelada (la fórmula avanzaba
+    // 6/1000 de fotograma por segundo). Se convierte a segundos: 60 unidades = 1 s.
+    this.__tiempoSoldados = (this.__tiempoSoldados ?? 0) + dt;
+    const seg = this.__tiempoSoldados / 60;
+    // ~6 fotogramas por segundo: un idle pausado, no una carrera
+    for (const sp of lista) {
+      if (sp.destroyed || !sp.__idle) continue;
+      const { tira, fase, base } = sp.__idle;
+      const foto = Math.floor(seg * 6 + fase) % tira.columnas;
+      sp.texture = tira.frame(foto);
+      // respiración: medio píxel arriba y abajo
+      sp.y = base + Math.sin(seg * 2 + fase) * 0.6;
+    }
+  }
+
   tick(dt) {
     this.waterFx?.tick(dt ?? 1);
+    this.animarSoldados(dt ?? 1);
     this.world.scale.set(this.cam.zoom);
     this.world.rotation = this.rotated ? Math.PI / 2 : 0;
     this.world.position.set(this.cam.x, this.cam.y);
