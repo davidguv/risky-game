@@ -137,6 +137,7 @@ class App {
     return !!this.net?.isHost;
   }
   get myTurn() {
+    if (this.spectating) return false;
     return this.state.players[this.state.turn]?.id === this.myId;
   }
 
@@ -230,6 +231,11 @@ class App {
 
   /** Publica una acción como mía. El anfitrión la añade a su log; el invitado la manda al anfitrión. */
   act(action) {
+    // espectador: solo puede hablar, no jugar
+    if (this.spectating && !['chat', 'spectate', 'unspectate'].includes(action.type)) {
+      toast('Estás mirando: no juegas esta partida', '', 1600);
+      return;
+    }
     if (action.type === 'reinforce') {
       sfx.reinforce();
       const target = action.territories?.[0];
@@ -300,6 +306,8 @@ class App {
     this.lastTurn = null;
     this.render();
     this.maybeTutorial();
+    // la vista puede venir de la portada: reencuadrar al empezar
+    this.board?.refit();
     // en móvil, arrancar viendo mi territorio con detalle
     const mine = this.state.players.find((p) => p.id === this.myId);
     if (mine) {
@@ -392,6 +400,7 @@ class App {
     this.board?.setTargets(this.legalTargets());
     // aviso permanente si estoy jugando en local sin anfitrión
     this.hud.setOffline?.(!this.isHost && !this.solo && !this.hostOnline());
+    if (this.spectating) this.hud.setSpectator?.(true);
     if (this.lobbyEl) this.renderLobby();
     if (this.state.phase === PHASE.DONE && !this.shownWinner) {
       this.shownWinner = true;
@@ -405,6 +414,9 @@ class App {
         if (this.myTurn) {
           toast('Tu turno', 'good', 1600);
           sfx.turn();
+          // asegurarse de que puedo tocar mis territorios y sus vecinos
+          const mineFirst = Object.keys(this.state.territories).find((k) => this.state.territories[k].owner === this.myId);
+          if (mineFirst) this.board?.focusTerritory(mineFirst, 1.15);
         }
       }
     }
@@ -494,6 +506,7 @@ class App {
     const create = h('button', { class: 'btn primary big', style: 'width:100%', html: `${ico('globe')} Crear partida con amigos` });
     const solo = h('button', { class: 'btn good big', style: 'width:100%', html: `${ico('skull')} Jugar solo contra la máquina` });
     const join = h('button', { class: 'btn' }, 'Entrar');
+    const watch = h('button', { class: 'btn ghost', style: 'width:100%;margin-top:8px' }, '👁 Solo mirar');
     solo.onclick = () => {
       save();
       this.openSoloSetup();
@@ -501,6 +514,12 @@ class App {
     create.onclick = () => {
       save();
       this.hostRoom();
+    };
+    watch.onclick = () => {
+      const c = codeInput.value.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (c.length < 4) return toast('Escribe el código de la sala', 'bad');
+      save();
+      this.joinRoom(c, { spectate: true });
     };
     join.onclick = () => {
       const c = codeInput.value.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -530,6 +549,7 @@ class App {
       create,
       h('div', { class: 'muted small', style: 'display:flex;align-items:center;gap:10px;margin:14px 0' }, h('div', { style: 'flex:1;height:2px;background:#e2e8f0' }), 'o entra en una', h('div', { style: 'flex:1;height:2px;background:#e2e8f0' })),
       h('div', { style: 'display:flex;gap:8px' }, codeInput, join),
+      watch,
       this.savedGamesBlock(),
       h('p', { class: 'muted small', style: 'margin-top:14px' }, 'La partida viaja cifrada (DTLS) entre los navegadores.'),
       h('p', { class: 'small muted', style: 'opacity:.55;margin:2px 0 0' }, `v${APP_VERSION}`),
@@ -655,6 +675,8 @@ class App {
     this.lastTurn = null;
     this.render();
     this.maybeTutorial();
+    // la vista puede venir de la portada: reencuadrar al empezar
+    this.board?.refit();
     // en móvil, arrancar viendo mi territorio con detalle
     const mine = this.state.players.find((p) => p.id === this.myId);
     if (mine) {
@@ -700,7 +722,9 @@ class App {
         if (this.state.phase === PHASE.LOBBY) this.openLobby();
         else if (!this.hud.tray.parentElement.isConnected) this.hud.showGame();
         // El invitado se une en cuanto recibe el estado: el nombre se puede cambiar luego.
-        if (!this.state.players.some((p) => p.id === this.myId) && this.state.phase === PHASE.LOBBY) {
+        if (this.spectating) {
+          this.act({ type: 'spectate', spectator: { id: this.myId, name: this.playerPayload().name } });
+        } else if (!this.state.players.some((p) => p.id === this.myId) && this.state.phase === PHASE.LOBBY) {
           this.act({ type: 'join', player: this.playerPayload() });
           setTimeout(() => {
             if (!this.state.players.some((p) => p.id === this.myId)) this.act({ type: 'join', player: this.playerPayload() });
@@ -778,7 +802,7 @@ class App {
     }
   }
 
-  async joinRoom(code) {
+  async joinRoom(code, { spectate = false } = {}) {
     this.clearHome();
     this.state.room = code;
     // guarda en cuanto se conoce la sala, sin esperar a que haya estado que pintar
@@ -786,9 +810,10 @@ class App {
     this.state.players = [];
     this.log = [];
     this.seen = 0;
+    this.spectating = !!spectate;
     this.net = this.newNet();
     const loading = dialog([
-      h('div', { class: 'dlg-head' }, h('div', { class: 'dlg-title' }, 'Entrando…')),
+      h('div', { class: 'dlg-head' }, h('div', { class: 'dlg-title' }, spectate ? 'Entrando a mirar…' : 'Entrando…')),
       h('p', { class: 'muted' }, `Sala ${code.toUpperCase()}. Si tu rival aún está abriendo la sala, dale unos segundos.`),
     ]);
     try {
@@ -1110,6 +1135,7 @@ class App {
     let rounds = 0;
     let lostAtk = 0;
     let lostDef = 0;
+    let conquered = false;
 
     // barra de asalto persistente durante todo el combate
     this.hud.showChoice(`Asalto a ${territoryName(to)}`, [
@@ -1118,40 +1144,47 @@ class App {
       if (v === 'stop') this.retreat = true;
     });
 
+    const deadline = Date.now() + 9000; // ningún asalto debe durar más de 9 s
     const tick = async () => {
-      while (!this.retreat && rounds < 40) {
+      while (!this.retreat && Date.now() < deadline) {
         if (this.state.phase === PHASE.DONE) break;
-        curFrom = this.state.territories[from].troops;
-        curTo = this.state.territories[to].troops;
-        if (curFrom < 2 || curTo < 1) break;
-        const r = resolveBattle(curFrom, curTo, () => 1 + Math.floor(Math.random() * 6));
+        const mine = this.state.territories[from];
+        const theirs = this.state.territories[to];
+        // condiciones de parada reales, leídas del estado en cada vuelta
+        if (!mine || mine.owner !== this.myId) break;      // perdí el origen
+        if (!theirs || theirs.owner === this.myId) break;   // ya conquisté
+        if (mine.troops < 2 || theirs.troops < 1) break;    // sin tropas para seguir
+        if (!neighbors(from).includes(to)) break;           // ya no son vecinos
+
+        const r = resolveBattle(mine.troops, theirs.troops, () => 1 + Math.floor(Math.random() * 6));
         lostAtk += r.lostAtk;
         lostDef += r.lostDef;
         rounds += 1;
-        this.hud.setHint(`${territoryName(from)} ${curFrom} ⚔ ${territoryName(to)} ${curTo}`);
+        this.hud.setHint(`${territoryName(from)} ${mine.troops} ⚔ ${territoryName(to)} ${theirs.troops}`);
+        // animación corta: es una ronda de un asalto, no un combate suelto
         await this.board.animateClash(from, to, {
           lostAtk: r.lostAtk,
           lostDef: r.lostDef,
-          conquer: r.lostDef >= curTo,
-        });
-        const before = this.state.territories[to].owner;
+          conquer: r.lostDef >= theirs.troops,
+        }, { quick: true });
+
         this.act({ type: 'attack', from, to, dice: [r.lostDef, r.lostAtk] });
         this.render();
-        // conquista = el dueño ha cambiado (el reducer nunca deja el territorio neutro)
-        if (this.state.territories[to].owner === this.myId && before !== this.myId) {
+
+        // ¿conquistado? se comprueba contra el estado, no contra lo que creíamos
+        if (this.state.territories[to].owner === this.myId) {
           sfx.conquer();
           this.board.celebrateConquest(to, this.myId);
+          conquered = true;
           break;
         }
         sfx.clash();
-        // sin animación (modo rápido) no hace falta ceder el hilo
-        if (!window.__riskyFast) await new Promise((res) => setTimeout(res, 120));
+        if (!window.__riskyFast) await new Promise((res) => setTimeout(res, 40));
       }
 
       this.hud.clearChoice();
       this.hud.setHint('');
-      const conquered = this.state.territories[to].owner === this.myId;
-      if (conquered) {
+      if (conquered || this.state.territories[to].owner === this.myId) {
         this.selected = null;
         this.render();
         this.chooseSpoils(from, to);

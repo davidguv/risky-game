@@ -46,7 +46,9 @@ function tween(ms, step, ease = easeOut) {
  * @param to    {x,y,color,troops}
  * @param result {lostDef, lostAtk, conquer}
  */
-export async function playClash(layer, from, to, result) {
+export async function playClash(layer, from, to, result, { quick = false } = {}) {
+  // En un asalto encadenado cada ronda debe verse, no esperarse: tiempos cortos.
+  const T = quick ? { move: 220, flash: 90, fade: 160, label: 320, back: 160 } : { move: 560, flash: 220, fade: 420, label: 900, back: 420 };
   const group = new Container();
   group.eventMode = 'none';
   layer.addChild(group);
@@ -72,7 +74,7 @@ export async function playClash(layer, from, to, result) {
   group.addChild(dust);
 
   // avance por la frontera
-  await tween(560, (t) => {
+  await tween(T.move, (t) => {
     for (const [i, s] of attackers.entries()) {
       if (s.destroyed) continue;
       const k = Math.max(0, Math.min(1, (t - i * 0.05) / 0.85));
@@ -91,7 +93,7 @@ export async function playClash(layer, from, to, result) {
   flash.circle(0, 0, 16).fill({ color: 0xffffff, alpha: 0.9 });
   flash.position.set(to.x, to.y);
   group.addChild(flash);
-  await tween(220, (t) => {
+  await tween(T.flash, (t) => {
     if (flash.destroyed) return;
     flash.scale.set(0.6 + t * 2.2);
     flash.alpha = 0.9 * (1 - t);
@@ -103,7 +105,7 @@ export async function playClash(layer, from, to, result) {
   for (let i = 0; i < Math.min(lost, attackers.length); i++) {
     const s = attackers[attackers.length - 1 - i];
     s.alpha = 0.9;
-    tween(420, (t) => {
+    tween(T.fade, (t) => {
       if (s.destroyed) return;
       s.rotation = -t * 1.3;
       s.alpha = 0.9 * (1 - t);
@@ -127,19 +129,19 @@ export async function playClash(layer, from, to, result) {
   label.position.set(to.x, to.y - 24);
   group.addChild(label);
   await Promise.race([
-    tween(900, (t) => {
+    tween(T.label, (t) => {
       if (!label.destroyed) {
         label.y = to.y - 24 - t * 16;
         label.alpha = t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4;
       }
     }),
-    new Promise((r) => setTimeout(r, 950)),
+    new Promise((r) => setTimeout(r, T.label + 50)),
   ]);
 
   // si no conquistan, los supervivientes vuelven a casa
   if (!result.conquer) {
     await Promise.race([
-      tween(420, (t) => {
+      tween(T.fade, (t) => {
         for (const [i, s] of attackers.entries()) {
           if (s.destroyed || s.alpha < 0.5) continue;
           s.position.set(
@@ -148,7 +150,7 @@ export async function playClash(layer, from, to, result) {
           );
         }
       }, easeInOut),
-      new Promise((r) => setTimeout(r, 450)),
+      new Promise((r) => setTimeout(r, T.back + 30)),
     ]);
   }
 

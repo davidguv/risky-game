@@ -422,7 +422,7 @@ export class Board {
   }
 
   /** Escenifica un ataque entre dos territorios (sin dados, con tropas moviéndose). */
-  async animateClash(fromId, toId, result) {
+  async animateClash(fromId, toId, result, opts = {}) {
     // modo rápido (pruebas): se aplica el resultado sin animar
     if (window.__riskyFast) return;
     const rFrom = this.territories.findIndex((t) => t.id === fromId);
@@ -432,7 +432,7 @@ export class Board {
     const b = this.centerOf(rTo);
     const from = { x: a.x, y: a.y, color: this.ownerColor(this.state.territories[fromId].owner), troops: this.state.territories[fromId].troops };
     const to = { x: b.x, y: b.y, color: this.ownerColor(this.state.territories[toId].owner), troops: this.state.territories[toId].troops };
-    await playClash(this.fx, from, to, result);
+    await playClash(this.fx, from, to, result, opts);
     if (result.conquer) await burst(this.fx, b.x, b.y - 6, 0xffe066, 12);
   }
 
@@ -629,6 +629,12 @@ export class Board {
     this.cam.zoom = z;
     this.cam.x = sx - before.x * z;
     this.cam.y = sy - before.y * z;
+  }
+
+  /** Fuerza un reencuadre (al empezar partida o cambiar de tamaño). */
+  refit() {
+    this.didFit = false;
+    this.resize();
   }
 
   /** «Ver todo»: encuadre completo del mapa. */

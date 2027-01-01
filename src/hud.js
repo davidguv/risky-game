@@ -54,6 +54,24 @@ export class Hud {
     for (const [k, b] of [['reinforce', this.bReinforce], ['attack', this.bAttack], ['move', this.bMove]]) b.classList.toggle('active', k === mode);
   }
 
+  /** Aviso de que estás en modo espectador. */
+  setSpectator(on) {
+    if (on === this._spectator) return;
+    this._spectator = on;
+    if (on) {
+      if (!this.spectatorBadge) {
+        this.spectatorBadge = h('div', { class: 'spectator-badge' }, '👁 Modo espectador');
+        this.top.appendChild(this.spectatorBadge);
+      }
+      this.spectatorBadge.style.display = 'block';
+      // sin bandeja de acciones: no juegas
+      if (this.tray) this.tray.style.display = 'none';
+    } else {
+      if (this.spectatorBadge) this.spectatorBadge.style.display = 'none';
+      if (this.tray) this.tray.style.display = '';
+    }
+  }
+
   /** Aviso de que estás jugando en local sin el anfitrión (se sincronizará al volver). */
   setOffline(off) {
     if (off === this._offline) return;

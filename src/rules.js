@@ -102,9 +102,25 @@ function placeClaim(state, playerId) {
  */
 export function applyAction(state, action) {
   switch (action.type) {
+    case 'spectate': {
+      // Modo espectador: entra a ver, sin plaza, sin color y sin turno.
+      const v = action.spectator;
+      if (!v?.id) return { error: 'Espectador sin id' };
+      state.spectators = state.spectators ?? [];
+      const existing = state.spectators.find((x) => x.id === v.id);
+      if (existing) existing.name = v.name ?? existing.name;
+      else if (state.spectators.length < 8) state.spectators.push({ id: v.id, name: v.name || 'Espectador' });
+      return null;
+    }
+    case 'unspectate': {
+      state.spectators = (state.spectators ?? []).filter((x) => x.id !== action.id);
+      return null;
+    }
     case 'join': {
       const p = action.player;
       if (state.players.some((x) => x.id === p.id)) return null;
+      // si estaba como espectador, deja de estarlo
+      state.spectators = (state.spectators ?? []).filter((x) => x.id !== p.id);
       if (state.phase !== PHASE.LOBBY) return { error: 'La partida ya ha empezado' };
       if (state.players.length >= MAX_PLAYERS) return { error: 'La sala está llena' };
       // COLOR ÚNICO: nunca dos generales con el mismo color. Se respeta el elegido si está libre.
@@ -290,6 +306,7 @@ export function newState(roomCode, settings = {}) {
     settings: { fog: false, ...settings },
     phase: PHASE.LOBBY,
     players: [],
+    spectators: [],
     territories,
     turn: 0,
     round: 1,

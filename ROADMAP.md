@@ -4,12 +4,14 @@
 full-check, P2P) y desplegar UNA vez. Nada a medias en producción.
 
 ## Hecho
-- Estadísticas al final (tabla de ranking), P2P con 3 jugadores, niebla opcional, tutorial
+- Jugar sin anfitrión (acción local en cola + aviso + reintento cada 10 s)
+- Estadísticas al final, P2P con 3 jugadores, niebla opcional, tutorial, refuerzos caminando
 - Balance de territorios, tropas sobre tierra, colores únicos, presencia, persistencia por sala
 - Sonido sintetizado, asalto continuo, soldados con figura, bots que cierran partidas
 
 ## Pendiente (en orden)
-- [ ] **Jugar sin el anfitrión presente**: cada cliente con su copia puede seguir jugando su
-      turno en local; al reencontrarse convergen. Hoy si el anfitrión cierra, se para la mesa.
+- [ ] **Resincronización completa al volver el anfitrión**: el canal PeerJS no siempre se
+      reabre; hoy las jugadas quedan en cola y se envían cuando vuelve la conexión.
+      Siguiente intento: crear un peer nuevo con id distinto y reconectar con reintentos largos.
 - [ ] **Modo espectador**: entrar a ver sin ocupar plaza.
-- [ ] Reabrir sala con código propio y no perder el rol de anfitrión al recargar.
+- [ ] Reabrir sala conservando el rol de anfitrión al recargar (hoy reintenta 3 veces).
