@@ -41,3 +41,9 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
 - Soldados 3D en el tablero (antes fichas vectoriales), con banda de bando a los pies.
 - Agua animada: las olas avanzan y respiran, no solo cambian de brillo.
 - `scripts/assets-check.mjs`: detecta sprites rotos por el COLOR medio (el caso del arbusto rojo).
+
+## Hecho (tanda 18:16)
+- Asalto con soldados 3D: el atacante marcha (acción walk), golpea (attack) y el defensor
+  retrocede. Sustituye al combate vectorial cuando el motor de objetos está listo.
+- Tutorial convertido en tira compacta (73 px) que se cierra sola a los 9 s.
+- `scripts/medir-tanda.mjs`: comprueba marcador, tutorial y asalto 3D con MEDIDAS, sin capturas.
