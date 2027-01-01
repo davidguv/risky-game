@@ -182,6 +182,7 @@ class App {
       return;
     }
     if (!this.isHost && !this.net?.hostConn?.open) return toast('Sin conexión con el anfitrión', 'bad');
+    // En P2P solo el anfitrión ordena: el invitado envía y espera el eco para aplicar.
     const ok = this.net.publish(wrap(this.myId, action));
     if (!ok) return;
     if (this.isHost) {
@@ -499,7 +500,13 @@ class App {
         this.flush();
         if (this.state.phase === PHASE.LOBBY) this.openLobby();
         else if (!this.hud.tray.parentElement.isConnected) this.hud.showGame();
-        if (!this.state.players.some((p) => p.id === UID) && this.state.phase === PHASE.LOBBY) this.act({ type: 'join', player: this.playerPayload() });
+        // El invitado se une en cuanto recibe el estado: el nombre se puede cambiar luego.
+        if (!this.state.players.some((p) => p.id === this.myId) && this.state.phase === PHASE.LOBBY) {
+          this.act({ type: 'join', player: this.playerPayload() });
+          setTimeout(() => {
+            if (!this.state.players.some((p) => p.id === this.myId)) this.act({ type: 'join', player: this.playerPayload() });
+          }, 1200);
+        }
       },
       onAction: (item) => {
         // toda acción (propia, del anfitrión o rebotada) entra por el log y se aplica en el mismo orden
@@ -568,14 +575,10 @@ class App {
   /** El invitado que entra por enlace sin nombre elegido lo pregunta en la propia sala. */
   askName() {
     const saved = LS.read().name;
-    if (saved) {
-      this.act({ type: 'join', player: this.playerPayload() });
-      return;
-    }
-    if (this.me || this.state.phase !== PHASE.LOBBY) {
-      this.act({ type: 'join', player: this.playerPayload() });
-      return;
-    }
+    // primero, entrar; el nombre es cosmético y se puede cambiar después
+    if (!this.me) this.act({ type: 'join', player: this.playerPayload() });
+    if (saved) return;
+    if (this.state.phase !== PHASE.LOBBY) return;
     const input = h('input', { class: 'input', maxlength: 16, placeholder: 'Tu nombre de general' });
     const ok = h('button', { class: 'btn primary big', style: 'width:100%;margin-top:10px' }, 'Entrar en la mesa');
     const sh = sheet('¿Cómo te llamas?', [input, ok], { onClose: () => this.act({ type: 'join', player: this.playerPayload() }) });
@@ -624,9 +627,13 @@ class App {
     this.lobbyEl = host;
     this.renderLobby();
     // el invitado entró por enlace: pide nombre una sola vez y avisa al anfitrión
+    // sin hoja bloqueante: si no hay nombre guardado, se entra como «General»
     if (!this.me && !this.askNameDone) {
       this.askNameDone = true;
-      setTimeout(() => this.askName(), 500);
+      if (!LS.read().name) LS.write({ name: 'General' });
+      setTimeout(() => {
+        if (!this.me) this.act({ type: 'join', player: this.playerPayload() });
+      }, 400);
     }
   }
 

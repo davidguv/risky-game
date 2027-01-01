@@ -263,7 +263,17 @@ export class Net {
           break;
         }
         case 'action': {
-          if (this.isHost) break; // el anfitrión no acepta acciones ajenas: manda él
+          // El anfitrión SÍ acepta acciones de los invitados: es el árbitro del orden.
+          // Las guarda en su lista y las difunde ya ordenadas a todos (incluido el autor).
+          if (this.isHost && msg.a) {
+            this.actions.push(msg.a);
+            // se difunde a TODOS (incluido el autor): así todos aplican el mismo orden del árbitro
+            for (const entry of this.conns.values()) {
+              if (entry.conn.open) entry.conn.send({ t: 'action', a: msg.a });
+            }
+            this.handlers.onAction?.(msg.a);
+            break;
+          }
           this.handlers.onAction?.(msg.a);
           break;
         }
