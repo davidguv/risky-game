@@ -41,6 +41,13 @@ sin las tres.
 - [ ] Tutorial de 3 pasos la primera vez.
 - [ ] Estadísticas al final: territorios ganados, bajas, continentes.
 
+## Herramientas de prueba (hecho)
+
+- [x] `scripts/sim.mjs`: banco en Node puro, sin navegador. 20 partidas en ~1 s con 40 MB.
+      Valida adyacencia, dados, invariantes (tropas, dueños, fases) y final de partida.
+- [x] `?test=1&fast=1`: API de pruebas en la app para pruebas visuales cortas.
+- [x] Los bots insisten hasta conquistar (antes hacían una ronda suelta y no cerraban partidas).
+
 ## Deuda técnica
 
 - [ ] `scripts/autoplay.mjs` debe correr 30+ turnos sin avisos (ahora 10 y limpio salvo algún caso).

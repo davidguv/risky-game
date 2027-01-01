@@ -95,10 +95,10 @@ export function planTurn(state0, me, level) {
   const state = cloneState(state0);
   const actions = [];
   const { troops, owner } = boardView(state);
-  const maxAttacks = { facil: 3, normal: 6, dificil: 10 }[level] ?? 6;
+  const maxAttacks = { facil: 4, normal: 10, dificil: 16 }[level] ?? 10;
   let attacks = 0;
   let guard = 0;
-  while (attacks < maxAttacks && guard++ < 40) {
+  while (attacks < maxAttacks && guard++ < 60) {
     // cuarteles: mis territorios con 2+ tropas y algún vecino enemigo
     const bases = TERRITORY_IDS.filter((t) => owner[t] === me && state.territories[t].troops >= 2 && neighborsOf(t).some((n) => state.territories[n].owner !== me));
     if (!bases.length) break;
@@ -126,17 +126,28 @@ export function planTurn(state0, me, level) {
     const atk = state.territories[base.b].troops;
     if (level === 'dificil' && atk <= targetTroops && !base.autoWin) continue;
     if (level === 'normal' && atk <= targetTroops) continue;
-    // una ronda de dados: el bot tira de verdad (a su favor no hay trampa: los dados son los mismos)
-    const r = resolveBattle(atk, Math.max(1, targetTroops), () => 1 + rand(6));
-    const err = applyAction(state, { type: 'attack', from: base.b, to: target, dice: [r.lostDef, r.lostAtk] });
-    if (err?.error) break;
-    actions.push({ type: 'attack', from: base.b, to: target, dice: [r.lostDef, r.lostAtk] });
-    attacks += 1;
-    if (state.territories[target].troops <= 0) {
-      const move = Math.max(1, state.territories[base.b].troops - 1);
-      const c = applyAction(state, { type: 'conquer', from: base.b, to: target, move });
-      if (!c?.error) actions.push({ type: 'conquer', from: base.b, to: target, move });
+    // ASALTO COMPLETO: se insiste hasta conquistar o quedarse sin tropas (no una ronda suelta)
+    let rounds = 0;
+    let conquered = false;
+    while (rounds++ < 30) {
+      const a = state.territories[base.b].troops;
+      const d = state.territories[target].troops;
+      if (a < 2 || d < 1) break;
+      const r = resolveBattle(a, d, () => 1 + rand(6));
+      const err = applyAction(state, { type: 'attack', from: base.b, to: target, dice: [r.lostDef, r.lostAtk] });
+      if (err?.error) break;
+      actions.push({ type: 'attack', from: base.b, to: target, dice: [r.lostDef, r.lostAtk] });
+      if (state.territories[target].owner === me) {
+        // conquistado: mover el grueso de las tropas
+        const move = Math.max(1, state.territories[base.b].troops - 1);
+        const c = applyAction(state, { type: 'conquer', from: base.b, to: target, move });
+        if (!c?.error) actions.push({ type: 'conquer', from: base.b, to: target, move });
+        conquered = true;
+        break;
+      }
     }
+    attacks += 1;
+    if (!conquered && state.territories[base.b].troops < 2) continue;
   }
   // maniobra final: juntar tropas de retaguardia hacia el frente
   const spread = uniq(frontLine(state, me));
