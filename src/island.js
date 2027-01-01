@@ -11,8 +11,8 @@ import { TERRITORIES, CONTINENT_OF, neighbors } from './board.js';
 
 export const GRID = 64;
 export const TILE_W = 40;
-export const TILE_H = 20;
-export const TILE_DEPTH = 10;
+export const TILE_H = 24;
+export const TILE_DEPTH = 11;
 
 export function mulberry32(a) {
   return function () {

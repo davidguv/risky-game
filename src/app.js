@@ -273,6 +273,12 @@ class App {
     this.hud.showGame();
     this.lastTurn = null;
     this.render();
+    // en móvil, arrancar viendo mi territorio con detalle
+    const mine = this.state.players.find((p) => p.id === this.myId);
+    if (mine) {
+      const first = ownedTerritories(this.state, mine.id)[0];
+      if (first) setTimeout(() => this.board.focusTerritory(first), 300);
+    }
     toast(`Partida en solitario contra ${botCount} ${botCount === 1 ? 'rival' : 'rivales'} (${BOT_LEVELS[level]})`, 'good', 3200);
   }
 
@@ -595,6 +601,12 @@ class App {
     this.hud.showGame();
     this.lastTurn = null;
     this.render();
+    // en móvil, arrancar viendo mi territorio con detalle
+    const mine = this.state.players.find((p) => p.id === this.myId);
+    if (mine) {
+      const first = ownedTerritories(this.state, mine.id)[0];
+      if (first) setTimeout(() => this.board.focusTerritory(first), 300);
+    }
     markPresent(room, this.myId, { name: this.me?.name });
     if (this.state.phase === PHASE.LOBBY) this.openLobby();
   }

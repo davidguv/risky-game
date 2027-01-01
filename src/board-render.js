@@ -555,9 +555,27 @@ export class Board {
     this.cam.y = sy - before.y * z;
   }
 
+  /** «Ver todo»: encuadre completo del mapa. */
   fit() {
     this.didFit = false;
+    this.fullView = true;
     this.resize();
+    this.fullView = false;
+  }
+
+  /** Centra la vista en un territorio concreto (arranque en móvil y al empezar turno). */
+  focusTerritory(territoryId, zoomFactor = 2.15) {
+    const r = this.territories.findIndex((t) => t.id === territoryId);
+    if (r < 0) return;
+    const t = this.territories[r];
+    const p = toScreen(t.cx, t.cy);
+    const w = this.host.clientWidth;
+    const h = this.host.clientHeight;
+    const base = this.fitInfo?.fitZoom ?? this.cam.zoom;
+    const z = Math.min(this.maxZoom, base * zoomFactor);
+    this.cam.zoom = z;
+    this.cam.x = w / 2 - p.x * z;
+    this.cam.y = h / 2 - p.y * z;
   }
 
   resize() {
@@ -585,10 +603,14 @@ export class Board {
     this.minZoom = fitZoom * 0.9;
     this.maxZoom = 3.4;
 
-    // 4) sólo se reencuadra cuando procede: primer montaje o al pulsar «ver todo»
+    // 4) En vertical se arranca ACERCADO (como Polytopia en móvil): se ve tu territorio con
+    //    detalle y se panea; «ver todo» vuelve al encuadre completo cuando quieras.
+    const portrait = h > w * 1.1;
+    const zoomIn = portrait ? Math.min(this.maxZoom, fitZoom * 2.15) : fitZoom;
+
     if (!this.didFit) {
-      this.cam.zoom = fitZoom;
-      if (this.rotated) {
+      this.cam.zoom = zoomIn;
+      if (false) {
         // al girar 90°, el centro de la tierra se mueve a (-cy, cx)
         this.cam.x = w / 2 + b.cy * this.cam.zoom;
         this.cam.y = padTop + availH / 2 - b.cx * this.cam.zoom;
