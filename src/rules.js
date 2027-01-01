@@ -107,7 +107,13 @@ export function applyAction(state, action) {
       if (state.players.some((x) => x.id === p.id)) return null;
       if (state.phase !== PHASE.LOBBY) return { error: 'La partida ya ha empezado' };
       if (state.players.length >= MAX_PLAYERS) return { error: 'La sala está llena' };
-      state.players.push({ ...p, hand: [] });
+      // COLOR ÚNICO: nunca dos generales con el mismo color. Se respeta el elegido si está libre.
+      const used = new Set(state.players.map((x) => x.color));
+      let color = p.color;
+      if (!color || used.has(color)) {
+        color = COLORS.map((c) => c.id).find((id) => !used.has(id)) ?? COLORS[0].id;
+      }
+      state.players.push({ ...p, color, hand: [] });
       return null;
     }
     case 'leave': {

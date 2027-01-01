@@ -122,8 +122,8 @@ export function getIceServers() {
 
 /* ---------------------------------------------------------------- sesión */
 export class Net {
-  constructor({ onOpen, onClose, onAction, onSync, onStatus }) {
-    this.handlers = { onOpen, onClose, onAction, onSync, onStatus };
+  constructor({ onOpen, onClose, onAction, onSync, onStatus, onPresence }) {
+    this.handlers = { onOpen, onClose, onAction, onSync, onStatus, onPresence };
     this.conns = new Map(); // peerId → { conn, uid }
     this.byUid = new Map();
     this.peer = null;
@@ -277,6 +277,13 @@ export class Net {
           this.handlers.onAction?.(msg.a);
           break;
         }
+        case 'presence': {
+          this.handlers.onPresence?.(msg.pid, msg.name);
+          if (this.isHost) {
+            for (const entry of this.conns.values()) if (entry.conn.open) entry.conn.send(msg);
+          }
+          break;
+        }
         case 'hello': {
           if (this.isHost) this.actions && conn.send({ t: 'sync', actions: this.actions, v: APP_VERSION });
           break;
@@ -309,6 +316,13 @@ export class Net {
       return true;
     }
     return false;
+  }
+
+  /** Avisa de que sigo en línea (se reenvía a todos en el anfitrión). */
+  publishPresence(pid, name) {
+    const msg = { t: 'presence', pid, name };
+    if (this.isHost) this.broadcast(msg);
+    else if (this.hostConn?.open) this.hostConn.send(msg);
   }
 
   broadcast(msg) {

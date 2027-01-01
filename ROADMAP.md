@@ -32,6 +32,18 @@ sin las tres.
       conquistar, campanas al perder territorio, tic al colocar refuerzos. Botón de silencio
       persistente y respeto por el silencio del sistema. Nada de música hasta tener todo lo demás.
 
+## Feedback 1-ene (tarde)
+
+- [ ] **Colores únicos**: dos jugadores no pueden compartir color. Al entrar se asigna el primero
+  libre; el color elegido se respeta si está disponible y, si no, se avisa.
+- [ ] **Presencia P2P visible**: indicador de «estás en línea» y lista de rivales con su estado
+  (en línea / ausente), última vez visto. Ping periódico y expiración.
+- [ ] **Sala reutilizable**: misma sala entre días. El anfitrión reabre el código existente y los
+  demás vuelven a entrar sin crear partida nueva.
+- [ ] **Estado en localStorage sincronizado** (como a-pachas): la partida se guarda en el
+  navegador y se recupera al volver; los clientes intercambian lo que les falta al coincidir.
+  Debe funcionar con el anfitrión cerrado (cada uno guarda su copia y converge al reconectar).
+
 ## Siguiente
 
 - [ ] Animación de conquista: la bandera del dueño ondea y el territorio cambia de color.

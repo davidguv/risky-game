@@ -715,3 +715,17 @@ p {
   min-height: 42px;
   border-radius: 14px;
 }
+
+/* presencia en la lista de jugadores */
+.presence {
+  font-size: 11px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.presence.on {
+  color: #38a169;
+  text-shadow: 0 0 6px rgba(56, 161, 105, 0.5);
+}
+.presence.off {
+  color: #a0aec0;
+}

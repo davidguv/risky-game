@@ -23,6 +23,7 @@ import { CONTINENTS, CONTINENT_TERRITORIES, neighbors, territoryName, TERRITORY_
 import { FAVICON, icon } from './icons.js';
 import { installTestApi, TEST_MODE } from './testapi.js';
 import { sfx, initSound, setSound, isSoundOn, unlockAudio } from './sound.js';
+import { saveGame, loadGame, listGames, lastRoom, markPresent, presenceStatus, isOnline, readPresence } from './save.js';
 import { h, ico, toast, sheet, dialog, colorOf, dieFace, closeTop, hasOverlay } from './ui.js';
 
 document.getElementById('favicon').href = FAVICON;
@@ -155,11 +156,33 @@ class App {
     this.board.onBackgroundTap = () => this.clearSelection();
     this.board.setState(this.state, this.myId);
 
-    if (code) this.joinRoom(code);
-    else this.openHome();
+    // Volver a una sala: si tengo esa partida guardada, la reanudo (con su estado)
+    const savedRoom = code || lastRoom();
+    const savedGame = savedRoom ? loadGame(savedRoom) : null;
+    if (savedGame && (savedGame.log?.length ?? 0) > 0) {
+      this.resumeGame(savedRoom);
+    } else if (code) {
+      this.joinRoom(code);
+    } else {
+      this.openHome();
+    }
 
     // API de pruebas (solo con ?test / ?fast): jugar por intenciones y comprobar invariantes
     if (TEST_MODE) installTestApi(this);
+
+    // guardado periódico: la partida nunca se pierde por cerrar el navegador
+    setInterval(() => {
+      if (this.state?.room && !this.solo) this.persist();
+    }, 8000);
+
+    // presencia: late cada 12 s para que los demás sepan que sigo aquí
+    setInterval(() => {
+      const s = this.state;
+      if (!s?.room || s.phase === PHASE.LOBBY) return;
+      markPresent(s.room, this.myId, { name: this.me?.name });
+      if (this.net) this.net.publishPresence?.(this.myId, this.me?.name);
+      if (this.playersSheetOpen) this.renderPlayersSheet?.();
+    }, 12000);
   }
 
   /* ------------------------------------------------------------ reproducción de acciones */
@@ -184,6 +207,7 @@ class App {
     if (this.solo && !this.myTurn && action.type !== 'chat' && action.type !== 'start') {
       return toast('Espera tu turno', '', 1400);
     }
+    markPresent(this.state.room, this.myId, { name: this.me?.name });
     if (this.solo) {
       // partida en solitario: el mismo log y el mismo reducer, sin red
       this.log.push(wrap(this.myId, action));
@@ -288,8 +312,28 @@ class App {
   }
 
   /* ------------------------------------------------------------ render */
+  /** Guarda la partida en localStorage (como a-pachas: cada navegador su copia). */
+  /** Guarda en el siguiente tick (evita escribir en mitad de un render). */
+  persistSoon() {
+    clearTimeout(this._persistTimer);
+    this._persistTimer = setTimeout(() => this.persist(), 250);
+  }
+
+  persist() {
+    const s = this.state;
+    if (!s?.room || this.solo) return;
+    // se guarda también en la sala de espera: así se puede retomar la partida otro día
+    saveGame(s.room, {
+      log: this.log,
+      myId: this.myId,
+      hostId: this.state.players[0]?.id ?? null,
+      meta: { players: s.players.length, round: s.round, phase: s.phase },
+    });
+  }
+
   render() {
     this.isSolo = !!this.solo;
+    this.persist();
     this.board?.setState(this.state, this.myId);
     // en solitario no hay menú de red: el botón de jugadores sigue, pero sin estado de conexión
     if (this.solo) this.hud.setStatus?.(null);
@@ -437,6 +481,7 @@ class App {
       create,
       h('div', { class: 'muted small', style: 'display:flex;align-items:center;gap:10px;margin:14px 0' }, h('div', { style: 'flex:1;height:2px;background:#e2e8f0' }), 'o entra en una', h('div', { style: 'flex:1;height:2px;background:#e2e8f0' })),
       h('div', { style: 'display:flex;gap:8px' }, codeInput, join),
+      this.savedGamesBlock(),
       h('p', { class: 'muted small', style: 'margin-top:14px' }, 'La partida viaja cifrada (DTLS) entre los navegadores.'),
       h('p', { class: 'small muted', style: 'opacity:.55;margin:2px 0 0' }, `v${APP_VERSION}`),
     );
@@ -485,6 +530,61 @@ class App {
     };
   }
 
+  /** Lista de partidas guardadas en este navegador: continuar donde lo dejaste. */
+  savedGamesBlock() {
+    const games = listGames();
+    if (!games.length) return null;
+    const rows = games.slice(0, 3).map((g) => {
+      const when = new Date(g.updatedAt);
+      const label = `${g.room.toUpperCase()} · ${g.players ?? '?'} generales · ronda ${g.round ?? 1}`;
+      const b = h('button', { class: 'btn', style: 'width:100%;justify-content:space-between;margin-bottom:6px' },
+        h('span', {}, label),
+        h('span', { class: 'small muted' }, when.toLocaleDateString()),
+      );
+      b.onclick = () => this.resumeGame(g.room);
+      return b;
+    });
+    return h('div', { style: 'margin-top:14px' },
+      h('div', { class: 'dlg-sub', style: 'text-align:left;margin:0 4px 6px' }, 'CONTINUAR PARTIDA'),
+      ...rows,
+    );
+  }
+
+  /** Reabre una sala guardada: recupera el log y se reconecta como anfitrión o invitado. */
+  async resumeGame(room) {
+    const saved = loadGame(room);
+    if (!saved) return toast('No encuentro esa partida en este navegador', 'bad');
+    this.clearHome();
+    this.solo = null;
+    this.state = newState(room);
+    this.log = saved.log ?? [];
+    this.seen = 0;
+    this.flush();
+    // si yo era el anfitrión, reabro la sala; si no, me reconecto a ella
+    const wasHost = saved.hostId === this.myId;
+    this.net = this.newNet();
+    if (wasHost) {
+      try {
+        await this.net.host(room);
+        toast('Sala reabierta. Comparte el enlace cuando quieras.', 'good', 3000);
+      } catch (e) {
+        if (e.code === 'taken') {
+          toast('La sala sigue abierta en otro dispositivo; entras como invitado', '', 3000);
+          try { await this.net.join(room); } catch { /* sin red: se juega en local */ }
+        } else {
+          toast('Sin red: sigues jugando en local', '', 2600);
+        }
+      }
+    } else {
+      try { await this.net.join(room); } catch { toast('Sin red: sigues jugando en local', '', 2600); }
+    }
+    this.hud.showGame();
+    this.lastTurn = null;
+    this.render();
+    markPresent(room, this.myId, { name: this.me?.name });
+    if (this.state.phase === PHASE.LOBBY) this.openLobby();
+  }
+
   clearHome() {
     this.homeEl?.remove();
     this.homeEl = null;
@@ -506,6 +606,7 @@ class App {
         if (!this.isHost && !this.homeEl) toast('Se ha cortado la conexión con el anfitrión', 'bad', 4200);
       },
       onSync: (actions) => {
+        this.persistSoon();
         // estado completo al entrar: se reemplaza el log local y se reproduce
         this.log = actions.slice();
         this.seen = 0;
@@ -528,6 +629,10 @@ class App {
         if (item?.action?.type === 'join' && this.state.phase === PHASE.LOBBY) this.renderLobby();
       },
       onStatus: (s) => this.setConnBadge(s),
+      onPresence: (pid, name) => {
+        if (this.state.room && pid) markPresent(this.state.room, pid, { name });
+        if (this.playersSheetOpen) this.renderPlayersSheet?.();
+      },
     });
     return net;
   }
@@ -565,6 +670,8 @@ class App {
   async joinRoom(code) {
     this.clearHome();
     this.state.room = code;
+    // guarda en cuanto se conoce la sala, sin esperar a que haya estado que pintar
+    this.persistSoon();
     this.state.players = [];
     this.log = [];
     this.seen = 0;
@@ -613,6 +720,8 @@ class App {
   /* ------------------------------------------------------------ sala de espera */
   openLobby() {
     this.hud.showLobby();
+    // se guarda al entrar en la sala, aunque aún no haya empezado
+    this.persistSoon();
     this.lobbyEl?.remove();
     const code = h('div', { class: 'code-big' }, this.state.room.toUpperCase());
     const link = h('input', { class: 'input', readonly: true, value: this.shareUrl() });
@@ -990,24 +1099,43 @@ ${territoryName(from)}: ${atk} · ${territoryName(to)}: ${def}`,
 
   openPlayers() {
     const s = this.state;
+    this.playersSheetOpen = true;
     const build = () => {
       const list = h('div', { class: 'players-list' });
+      const presence = presenceStatus(s.room, s.players, this.myId);
       for (const p of s.players) {
         const c = colorOf(COLORS, p.color);
         const ter = ownedTerritories(s, p.id).length;
         const held = continentsHeld(s, p.id);
+        const pr = presence.find((x) => x.id === p.id);
+        const online = pr?.online;
         list.append(
           h(
             'div',
             { class: 'pline' + (s.players[s.turn]?.id === p.id ? ' turn' : '') + (p.id === this.myId ? ' me' : '') },
             h('span', { class: 'dot', style: `background:${c.fill}` }),
-            h('div', { style: 'flex:1' }, h('div', { class: 'nm' }, `${p.avatar ?? ''} ${p.name}`), h('div', { class: 'bonus-row small muted' }, h('span', {}, `${ter} territorios · ${p.hand.length} cartas`), ...held.map((x) => h('span', { class: 'chip held' }, CONTINENTS[x].name)))),
+            h(
+              'div',
+              { style: 'flex:1' },
+              h('div', { class: 'nm' }, `${p.avatar ?? ''} ${p.name}`, h('span', { class: 'presence ' + (online ? 'on' : 'off'), title: online ? 'En línea' : 'Desconectado' }, online ? '●' : '○')),
+              h('div', { class: 'bonus-row small muted' }, h('span', {}, `${ter} territorios · ${p.hand.length} cartas`), ...held.map((x) => h('span', { class: 'chip held' }, CONTINENTS[x].name))),
+            ),
           ),
         );
       }
       return list;
     };
-    const sh = sheet('Jugadores', [h('p', { class: 'muted small' }, 'El anillo dorado marca de quién es el turno.'), build(), h('button', { class: 'btn primary', style: 'width:100%', onclick: () => sh.close() }, 'Cerrar')]);
+    this.renderPlayersSheet = () => {
+      if (!this.playersSheetOpen) return;
+      const box = document.getElementById('players-live');
+      if (box) box.replaceChildren(build());
+    };
+    const body = h('div', { id: 'players-live' }, build());
+    const sh = sheet('Jugadores', [
+      h('p', { class: 'muted small' }, 'El punto verde indica quién está conectado ahora mismo. El anillo dorado marca de quién es el turno.'),
+      body,
+      h('button', { class: 'btn primary', style: 'width:100%', onclick: () => sh.close() }, 'Cerrar'),
+    ], { onClose: () => (this.playersSheetOpen = false) });
   }
 
   openCards() {
