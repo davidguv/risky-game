@@ -17,8 +17,8 @@ export const CATALOG = [
   { id: 'tree-3', src: 'nature/CommonTree_3.glb', tipo: 'decor', escala: 1.0, huella: 1, bulto: 1.8 },
   { id: 'tree-4', src: 'nature/CommonTree_4.glb', tipo: 'decor', escala: 1.0, huella: 1, bulto: 1.5 },
   { id: 'tree-dead', src: 'nature/DeadTree_1.glb', tipo: 'decor', escala: 1.0, huella: 1, bulto: 1.5 },
-  { id: 'bush', src: 'nature/Bush_Common.glb', tipo: 'decor', escala: 1.0, huella: 1, bulto: 0.6 },
-  { id: 'bush-flower', src: 'nature/Bush_Common_Flowers.glb', tipo: 'decor', escala: 1.0, huella: 1, bulto: 0.6 },
+  // OJO: Bush_Common.glb trae la textura fuera del fichero y el render sale rojo roto.
+  { id: 'bush', src: 'nature/Bush_Common_Flowers.glb', tipo: 'decor', escala: 1.0, huella: 1, bulto: 0.6 },
   { id: 'fern', src: 'nature/Fern_1.glb', tipo: 'decor', escala: 1.0, huella: 1, bulto: 0.4 },
   { id: 'mushroom', src: 'nature/Mushroom_Common.glb', tipo: 'decor', escala: 1.0, huella: 1, bulto: 0.3 },
   // rocas de verdad (antes eran losas planas: parecían paneles grises, no montañas)

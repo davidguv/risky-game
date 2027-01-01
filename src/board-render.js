@@ -155,9 +155,15 @@ export class Board {
     this.assets = new AssetEngine();
     this.assets.iniciar().then(() => {
       // precarga de lo que se usa al pintar; si falla, el mapa se queda con el dibujo vectorial
-      return this.assets.precargar(['tree-1', 'tree-2', 'tree-3', 'rock-1', 'bush']);
+      return this.assets.precargar(['tree-1', 'tree-2', 'tree-3', 'rock-1', 'bush', 'soldier']);
     }).then(() => {
+      // Al terminar la carga hay que REPINTAR: los objetos y las tropas se pintaron antes de
+      // que el motor estuviera listo, así que hasta aquí no había nada que poner.
       if (this.worldData) this.pintarSprites(this.worldData);
+      if (this.state) {
+        this.paintUnits();
+        this.render?.();
+      }
     }).catch(() => {});
 
     this.buildWorld(Math.floor(Math.random() * 2 ** 31));
@@ -566,7 +572,7 @@ export class Board {
         else if (dado < 0.5) { id = 'pine-1'; escala = escalaArbol * 0.8; }
       } else if (dado < 0.07) {
         // pradera: algún detalle suelto, muy espaciado
-        id = ['bush', 'bush-flower', 'fern', 'grass'][Math.floor(rnd() * 4)];
+        id = ['bush', 'grass'][Math.floor(rnd() * 2)];
         escala = escalaArbol * 0.5;
       }
       if (!id) continue;
@@ -727,6 +733,51 @@ export class Board {
     }
   }
 
+  /**
+   * Formación de tropas. Prefiere los soldados 3D pre-renderizados (con su animación) y cae en
+   * las fichas vectoriales si el motor de objetos no está disponible. La formación es la misma
+   * en ambos casos: hasta 7 figuras en filas escalonadas.
+   */
+  hacerArmy(territoryId, st, oc) {
+    const soldados3d = this.formacion3d(st.troops, oc);
+    return soldados3d ?? makeArmy(oc, st.troops);
+  }
+
+  /**
+   * Soldados 3D en formación (3 por fila, las traseras más pequeñas).
+   *
+   * NO se tiñen: el tinte multiplica el color base y un soldado claro acababa hecho una silueta
+   * roja sin rasgos. El bando se marca con un ANILLO de color a los pies, que es lo que se lee
+   * de un vistazo y además no tapa la figura.
+   */
+  formacion3d(troops, oc) {
+    if (!this.assets?.listo) return null;
+    const tira = this.assets.tira('soldier', 'idle');
+    if (!tira) return null;
+    const c = new Container();
+    const mostrados = Math.min(Math.max(1, troops), 5);
+    const altoBase = 26; // px: se lee el soldado sin tapar la casilla
+    for (let i = 0; i < mostrados; i++) {
+      const fila = Math.floor(i / 3);
+      const col = i % 3;
+      const sp = new Sprite(tira.frame(0));
+      sp.anchor.set(0.5, 1);
+      sp.scale.set((altoBase - fila * 4) / 77);
+      sp.x = (col - 1) * 12 + (fila === 1 ? 6 : 0);
+      sp.y = -fila * 6;
+      c.addChild(sp);
+    }
+    // banda de bando a los pies: el color del dueño, sin tocar la figura. Se centra con la
+    // formación (la fila de atrás está desplazada 6 px) y se ensancha según cuántos soldados hay.
+    const anchoBanda = mostrados <= 1 ? 10 : mostrados <= 3 ? 19 : 26;
+    const banda = new Graphics();
+    banda.ellipse(mostrados > 3 ? 3 : 0, 2, anchoBanda, 5).fill({ color: oc.fill, alpha: 0.8 });
+    banda.ellipse(mostrados > 3 ? 3 : 0, 2, anchoBanda, 5).stroke({ width: 1.2, color: oc.dark ?? oc.fill, alpha: 0.9 });
+    c.addChildAt(banda, 0);
+    c.label = 'army3d';
+    return c;
+  }
+
   paintUnits() {
     this.units.removeChildren().forEach((c) => c.destroy());
     if (!this.state) return;
@@ -736,8 +787,9 @@ export class Board {
       if (!st?.owner || st.troops <= 0) return;
       const p = this.centerOf(r);
       const oc = this.ownerColor(st.owner);
-      const army = makeArmy(oc, st.troops);
-      // una fila de soldados sobresale hacia arriba: se ancla a los pies
+      // soldados 3D si el motor los tiene; si no, las fichas dibujadas de siempre
+      const army = this.hacerArmy(t.id, st, oc);
+      if (!army) return;
       army.position.set(p.x, p.y + 4);
       army.scale.set(1.15);
       army.eventMode = 'none';

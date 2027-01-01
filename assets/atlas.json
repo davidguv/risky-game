@@ -1,5 +1,5 @@
 {
- "generado": "2027-01-01T17:05:54.166Z",
+ "generado": "2027-01-01T17:37:59.972Z",
  "tam": 96,
  "objetos": {
   "tree-1": {
@@ -77,19 +77,6 @@
      "ancho": 96,
      "alto": 96,
      "imagen": "assets/bush.base.png"
-    }
-   }
-  },
-  "bush-flower": {
-   "tipo": "decor",
-   "alto": 1.61,
-   "acciones": {
-    "base": {
-     "columnas": 8,
-     "filas": 1,
-     "ancho": 96,
-     "alto": 96,
-     "imagen": "assets/bush-flower.base.png"
     }
    }
   },

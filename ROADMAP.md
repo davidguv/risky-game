@@ -36,3 +36,8 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
 - Tablero en HEXÁGONOS (un solo cambio en la proyección) y bosques agrupados como Polytopia.
 - `scripts/visual-check.mjs`: revisión automática de capturas (solapes de interfaz, textos
   fuera de pantalla, encuadre de los 4 mapas, objetos cargados). Guarda capturas en /tmp/visual.
+
+## Hecho (tanda tarde)
+- Soldados 3D en el tablero (antes fichas vectoriales), con banda de bando a los pies.
+- Agua animada: las olas avanzan y respiran, no solo cambian de brillo.
+- `scripts/assets-check.mjs`: detecta sprites rotos por el COLOR medio (el caso del arbusto rojo).

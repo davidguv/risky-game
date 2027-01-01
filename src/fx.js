@@ -104,6 +104,12 @@ export class WaterFx {
         g.position.set(p.x + (rnd() - 0.5) * 30, p.y + 8 + (rnd() - 0.5) * 12);
         g.phase = rnd() * Math.PI * 2;
         g.speed = 0.5 + rnd() * 0.7;
+        // movimiento propio de la ola: cada una deriva a distinta velocidad y se reescala al
+        // latir. Sin esto el agua era una foto fija que solo cambiaba de brillo.
+        g.deriva = 3 + rnd() * 7;
+        g.baseX = g.position.x;
+        g.baseY = g.position.y;
+        g.baseAlto = g.scale.y;
         this.layer.addChild(g);
         this.sparkles.push(g);
       }
@@ -119,8 +125,13 @@ export class WaterFx {
   tick(dt) {
     this.time += dt * 0.016;
     for (const s of this.sparkles) {
-      s.alpha = 0.18 + 0.42 * (0.5 + 0.5 * Math.sin(this.time * s.speed + s.phase));
-      s.x += Math.sin(this.time * 0.4 + s.phase) * 0.05;
+      // la ola avanza en diagonal y vuelve: da sensación de corriente, no de parpadeo
+      const vaiven = Math.sin(this.time * 0.55 + s.phase);
+      s.alpha = 0.16 + 0.44 * (0.5 + 0.5 * Math.sin(this.time * s.speed + s.phase));
+      s.x = s.baseX + vaiven * s.deriva;
+      s.y = s.baseY + Math.cos(this.time * 0.42 + s.phase) * s.deriva * 0.4;
+      // crece y decrece como una ola de verdad
+      s.scale.set(1 + 0.22 * vaiven, s.baseAlto + 0.3 * vaiven);
     }
   }
 }
