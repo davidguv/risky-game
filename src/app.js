@@ -421,8 +421,11 @@ class App {
           toast('Tu turno', 'good', 1600);
           sfx.turn();
           // asegurarse de que puedo tocar mis territorios y sus vecinos
-          const mineFirst = Object.keys(this.state.territories).find((k) => this.state.territories[k].owner === this.myId);
-          if (mineFirst) this.board?.focusTerritory(mineFirst, 1.15);
+          // centrar en una frontera propia: es donde voy a atacar o reforzar
+          const mineIds = Object.keys(this.state.territories).filter((k) => this.state.territories[k].owner === this.myId);
+          const front = mineIds.find((k) => neighbors(k).some((n) => this.state.territories[n].owner !== this.myId));
+          const target = front ?? mineIds[0];
+          if (target) this.board?.focusTerritory(target, 1.0);
         }
       }
     }
@@ -657,7 +660,8 @@ class App {
     if (wasHost) {
       // Si el broker conserva el id (caída brusca), se reintenta antes de degradar a invitado.
       let opened = false;
-      const waits = [1500, 2500, 4000, 6000, 8000];
+      // Reintentos cortos e insistentes con el MISMO id (medido: el broker lo libera en ~2 s)
+      const waits = [1200, 2000, 3000, 5000, 8000, 8000];
       for (let attempt = 0; attempt < waits.length && !opened; attempt++) {
         try {
           await this.net.host(room);
@@ -1041,6 +1045,8 @@ class App {
   tapTerritory(id) {
     const s = this.state;
     if (!s.territories?.[id]) return;
+    // asegurar que lo tocado está en pantalla (evita toques "al vacío")
+    this.board?.ensureVisible?.(id);
     if (hasOverlay()) {
       closeTop();
       return;
@@ -1095,8 +1101,9 @@ class App {
     }
     if (t.owner === me) {
       if (t.troops < 2) {
+        // explicar siempre el motivo: con 1 tropa no hay ni ataque ni maniobra
         this.inspect(id);
-        return toast('Necesitas 2+ tropas para atacar desde ahí', '', 1600);
+        return toast('Con 1 tropa no puedes atacar ni mover: refuerza este territorio', '', 2200);
       }
       this.selected = id;
       this.mode = 'attack';

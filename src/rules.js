@@ -237,7 +237,10 @@ export function applyAction(state, action) {
       return null;
     }
     case 'fortify': {
-      if (state.phase !== PHASE.MOVE) return { error: 'No es fase de movimiento' };
+      // Una sola maniobra por turno, permitida tras los ataques (como el Risk de mesa).
+      if (state.phase === PHASE.DRAFT) return { error: 'Reparte antes de mover' };
+      if (state.phase === PHASE.DONE) return { error: 'La partida ha terminado' };
+      if (state.fortifiedThisTurn) return { error: 'Ya has movido este turno' };
       const me = state.players[state.turn].id;
       if (state.territories[action.from].owner !== me || state.territories[action.to].owner !== me) return { error: 'No es tuyo' };
       if (!connectedMine(state, action.from, action.to)) return { error: 'Sin camino propio' };
@@ -245,10 +248,12 @@ export function applyAction(state, action) {
       if (n < 1) return { error: 'No queda tropa' };
       state.territories[action.from].troops -= n;
       state.territories[action.to].troops += n;
+      state.fortifiedThisTurn = true;
       return null;
     }
     case 'endTurn': {
       state.pending = 0;
+      state.fortifiedThisTurn = false; // la maniobra se recupera en el turno siguiente
       const alive = playersAlive(state);
       if (alive.length <= 1) {
         state.phase = PHASE.DONE;

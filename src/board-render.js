@@ -48,8 +48,16 @@ function drawLandTile(g, p, pal, type, variant) {
   g.poly(diamond(cx, cy)).fill(top);
 }
 
-function drawWaterTile(g, p, pal, shallow, variant) {
-  g.poly(diamond(p.x, p.y + 8)).fill(shallow ? shade(pal.shallow, 0.97 + variant * 0.06) : shade(pal.deep, 0.95 + variant * 0.1));
+/**
+ * Agua por profundidad: cerca de la costa más clara, mar adentro más oscura. Se evita el
+ * salto de color entre rombos que producía el efecto de "cuadros".
+ */
+function drawWaterTile(g, p, pal, shallow, variant, depth = 0) {
+  const base = shallow ? pal.shallow : pal.deep;
+  // profundidad 0 (orilla) → 1 (mar abierto); transición suave, sin saltos por casilla
+  const d = Math.max(0, Math.min(1, depth));
+  const f = shallow ? 1.02 - d * 0.12 : 1.06 - d * 0.18;
+  g.poly(diamond(p.x, p.y + 8)).fill(shade(base, f + variant * 0.015));
 }
 
 function drawFoam(g, p, sides) {
@@ -164,8 +172,8 @@ export class Board {
         if (t.type === 'water') {
           let shallow = false;
           for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (isLand(x + dx, y + dy)) shallow = true;
-          drawWaterTile(water, p, PALETTES.meadow, shallow, rnd());
-          void shallow;
+          const depth = Math.min(1, (w.depthMap?.[y * GRID + x] ?? 0) / 6);
+          drawWaterTile(water, p, PALETTES.meadow, shallow, rnd(), depth);
         }
       }
     // tierra después, también en orden de profundidad
@@ -645,6 +653,23 @@ export class Board {
     this.fullView = false;
   }
 
+  /** Asegura que un territorio está dentro del área visible; si no, desplaza la cámara. */
+  ensureVisible(territoryId, margin = 40) {
+    const r = this.territories.findIndex((t) => t.id === territoryId);
+    if (r < 0) return false;
+    const t = this.territories[r];
+    const w = this.host.clientWidth;
+    const h = this.host.clientHeight;
+    const pt = this.worldToScreenPoint(t.cx, t.cy);
+    const top = 84;
+    const bottom = h - 116;
+    const inside = pt.x > margin && pt.x < w - margin && pt.y > top && pt.y < bottom;
+    if (inside) return true;
+    this.cam.x += w / 2 - pt.x;
+    this.cam.y += (top + bottom) / 2 - pt.y;
+    return true;
+  }
+
   /** Centra la vista en un territorio concreto (arranque en móvil y al empezar turno). */
   focusTerritory(territoryId, zoomFactor = 2.15) {
     const r = this.territories.findIndex((t) => t.id === territoryId);
@@ -688,7 +713,7 @@ export class Board {
     // 4) En vertical se arranca ACERCADO (como Polytopia en móvil): se ve tu territorio con
     //    detalle y se panea; «ver todo» vuelve al encuadre completo cuando quieras.
     const portrait = h > w * 1.1;
-    const zoomIn = portrait ? Math.min(this.maxZoom, fitZoom * 2.15) : fitZoom;
+    const zoomIn = portrait ? Math.min(this.maxZoom, fitZoom * 1.55) : fitZoom;
 
     if (!this.didFit) {
       this.cam.zoom = zoomIn;

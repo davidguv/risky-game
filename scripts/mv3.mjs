@@ -1,0 +1,31 @@
+import { chromium } from 'playwright-core';
+const b = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
+const p = await b.newPage({ viewport: { width: 400, height: 820 } });
+p.on('console', m => { const t=m.text(); if(/MV/.test(t)) console.log(t.slice(0,160)); });
+await p.goto('http://127.0.0.1:8097/?fast=1&test=1', { waitUntil: 'domcontentloaded' });
+await p.waitForTimeout(2200);
+await p.evaluate(() => window.__risky.startSolo(1,'normal'));
+await p.waitForTimeout(2400);
+await p.evaluate(() => window.__risky.autoReinforce());
+await p.waitForTimeout(400);
+const info = await p.evaluate(() => {
+  const a = window.__risky;
+  const orig = a.tapTerritory.bind(a);
+  a.tapTerritory = (id) => { console.log('MV tap', id, 'mode', a.mode, 'sel', a.selected); orig(id); console.log('MV →', a.selected); };
+  const id = Object.keys(a.state.territories).find(k => a.state.territories[k].owner === a.myId && a.state.territories[k].troops > 1);
+  const bd = a.board;
+  const t = bd.territories.find(x => x.id === id);
+  const c = t.cells[Math.floor(t.cells.length/2)];
+  const GRID = Math.round(Math.sqrt(bd.regionOfCell.length));
+  const pt = bd.worldToScreenPoint(c % GRID, Math.floor(c / GRID));
+  return { id, pt, enPantalla: pt.x > 0 && pt.x < 400 && pt.y > 80 && pt.y < 690, regionAt: bd.regionAt(pt.x, pt.y) };
+});
+console.log('info', JSON.stringify(info));
+// pulsar Mover y luego el territorio con clic real
+await p.locator('#hud .tray-actions button', { hasText: 'Mover' }).first().click();
+await p.waitForTimeout(500);
+console.log('mode tras Mover:', await p.evaluate(()=>window.__risky.mode));
+await p.mouse.click(info.pt.x, info.pt.y);
+await p.waitForTimeout(500);
+console.log('selected tras clic:', await p.evaluate(()=>window.__risky.selected));
+await b.close();

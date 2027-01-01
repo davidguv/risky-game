@@ -220,7 +220,10 @@ describe('bots', () => {
       const me = s.players[s.turn].id;
       // los planes son puros: se aplican como lo haría la app
       for (const a of planReinforce(s, me, 'normal')) applyAction(s, a);
-      for (const a of planTurn(s, me, 'normal')) applyAction(s, a);
+      for (const a of planTurn(s, me, 'normal')) {
+        const err = applyAction(s, a);
+        void err; // fortify puede rechazarse si ya se movió este turno: no debe romper la simulación
+      }
       let elim = null;
       for (const p of s.players) if (p.id !== me && ownedTerritories(s, p.id).length === 0) elim = p.id;
       applyAction(s, { type: 'endTurn', eliminated: elim });

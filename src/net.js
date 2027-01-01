@@ -138,6 +138,12 @@ export class Net {
 
   async host(code) {
     const Peer = await loadPeerJS();
+    // cerrar cualquier peer propio que aún retenga el id
+    try {
+      if (this.peer && !this.peer.destroyed) this.peer.destroy();
+    } catch {
+      /* ya cerrado */
+    }
     // el peer se abre ya para no perder tiempo; los ICE llegan en cuanto el descubrimiento responde
     const opts = { debug: 0, config: { sdpSemantics: 'unified-plan', iceServers: [{ urls: CONFIG.stunServers }] } };
     getIceServers().then((list) => {

@@ -627,7 +627,31 @@ export function generateIsland(seed = 1) {
     };
   });
 
-  return { tiles, territories, seed, grid: GRID, land };
+  // profundidad del agua: pasos hasta la costa (para pintar el mar con degradado suave)
+  const depthMap = new Uint8Array(GRID * GRID).fill(255);
+  const queue = [];
+  for (let i = 0; i < tiles.length; i++) {
+    if (tiles[i].type !== 'water') {
+      depthMap[i] = 0;
+      queue.push(i);
+    }
+  }
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head];
+    const x = cur % GRID;
+    const y = Math.floor(cur / GRID);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
+      const n = ny * GRID + nx;
+      if (depthMap[n] > depthMap[cur] + 1) {
+        depthMap[n] = depthMap[cur] + 1;
+        queue.push(n);
+      }
+    }
+  }
+  return { tiles, territories, seed, grid: GRID, land, depthMap };
 }
 
 /** Adyacencia visual (casillas que se tocan). Se usa solo para diagnóstico. */
