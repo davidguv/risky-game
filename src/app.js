@@ -21,6 +21,7 @@ import {
 } from './rules.js';
 import { CONTINENTS, CONTINENT_TERRITORIES, neighbors, territoryName, TERRITORY_IDS } from './board.js';
 import { FAVICON, icon } from './icons.js';
+import { installTestApi, TEST_MODE } from './testapi.js';
 import { h, ico, toast, sheet, dialog, colorOf, dieFace, closeTop, hasOverlay } from './ui.js';
 
 document.getElementById('favicon').href = FAVICON;
@@ -31,7 +32,7 @@ document.getElementById('favicon').href = FAVICON;
   const btn = document.createElement('button');
   btn.id = 'global-close';
   btn.setAttribute('aria-label', 'Cerrar ventana');
-  btn.textContent = '✕';
+  btn.textContent = '×';
   btn.style.cssText =
     'position:fixed;top:calc(8px + env(safe-area-inset-top));right:10px;width:44px;height:44px;border-radius:50%;border:0;background:rgba(14,26,42,.85);color:#fff;font-size:20px;font-weight:800;display:none;place-items:center;z-index:9999;cursor:pointer;box-shadow:0 4px 12px #0005';
   btn.onclick = () => closeTop();
@@ -49,7 +50,7 @@ function installCloseButton() {
   const btn = document.createElement('button');
   btn.id = 'global-close';
   btn.setAttribute('aria-label', 'Cerrar ventana');
-  btn.textContent = '✕';
+  btn.textContent = '×';
   btn.style.cssText =
     'position:fixed;top:calc(8px + env(safe-area-inset-top));right:10px;width:44px;height:44px;border-radius:50%;border:0;background:rgba(14,26,42,.85);color:#fff;font-size:20px;font-weight:800;display:none;place-items:center;z-index:9999;cursor:pointer;box-shadow:0 4px 12px #0005';
   btn.onclick = () => closeTop();
@@ -152,6 +153,9 @@ class App {
 
     if (code) this.joinRoom(code);
     else this.openHome();
+
+    // API de pruebas (solo con ?test / ?fast): jugar por intenciones y comprobar invariantes
+    if (TEST_MODE) installTestApi(this);
   }
 
   /* ------------------------------------------------------------ reproducción de acciones */
@@ -818,54 +822,70 @@ class App {
    * Ataque sin dados: se resuelve una ronda, se representa en el mapa con las tropas moviéndose
    * y se pregunta si seguir. En móvil todo ocurre sobre el tablero, sin ventanas de dados.
    */
+  /**
+   * Asalto continuo: se lanzan rondas seguidas con animación corta hasta conquistar, quedarse
+   * sin tropas o pulsar «Retirarse». Nada de preguntar en cada ronda: el juego no se detiene.
+   */
   openAttack(from, to) {
-    const s = this.state;
     if (this.attacking) return;
     this.attacking = true;
-    const run = async () => {
-      let curFrom = this.state.territories[from].troops;
-      let curTo = this.state.territories[to].troops;
-      // rondas hasta que el jugador pare o conquiste
-      const startFrom = curFrom;
-      for (let round = 0; round < 8; round++) {
-        if (curFrom < 2) {
-          toast('Te queda una sola tropa: no puedes seguir', '', 1800);
-          break;
-        }
+    this.retreat = false;
+    let curFrom = this.state.territories[from].troops;
+    let curTo = this.state.territories[to].troops;
+    let rounds = 0;
+    let lostAtk = 0;
+    let lostDef = 0;
+
+    // barra de asalto persistente durante todo el combate
+    this.hud.showChoice(`Asalto a ${territoryName(to)}`, [
+      { label: 'Retirarse', kind: 'ghost', value: 'stop', stay: true },
+    ]).then((v) => {
+      if (v === 'stop') this.retreat = true;
+    });
+
+    const tick = async () => {
+      while (!this.retreat && rounds < 40) {
+        if (this.state.phase === PHASE.DONE) break;
+        curFrom = this.state.territories[from].troops;
+        curTo = this.state.territories[to].troops;
+        if (curFrom < 2 || curTo < 1) break;
         const r = resolveBattle(curFrom, curTo, () => 1 + Math.floor(Math.random() * 6));
-        const conquer = r.lostDef >= curTo;
-        // el azar lo decide quien ataca aquí (en P2P el anfitrión publica el resultado ya calculado)
-        await this.board.animateClash(from, to, { lostAtk: r.lostAtk, lostDef: r.lostDef, conquer });
-        curFrom -= r.lostAtk;
-        curTo -= r.lostDef;
+        lostAtk += r.lostAtk;
+        lostDef += r.lostDef;
+        rounds += 1;
+        this.hud.setHint(`${territoryName(from)} ${curFrom} ⚔ ${territoryName(to)} ${curTo}`);
+        await this.board.animateClash(from, to, {
+          lostAtk: r.lostAtk,
+          lostDef: r.lostDef,
+          conquer: r.lostDef >= curTo,
+        });
+        const before = this.state.territories[to].owner;
         this.act({ type: 'attack', from, to, dice: [r.lostDef, r.lostAtk] });
-        if (curTo <= 0) {
-          // conquista: elegir tropas de ocupación
-          this.selected = null;
-          this.render();
-          this.chooseSpoils(from, to);
-          break;
-        }
         this.render();
-        if (curTo <= 0) break;
-        if (curFrom < 2) {
-          toast('Te queda una sola tropa: fin del ataque', '', 1800);
-          break;
-        }
-        // ¿seguir atacando?
-        const keep = await this.askContinue(from, to, curFrom, curTo);
-        if (!keep) {
-          this.hud.setHint('');
-          break;
-        }
-        this.hud.clearChoice();
+        // conquista = el dueño ha cambiado (el reducer nunca deja el territorio neutro)
+        if (this.state.territories[to].owner === this.myId && before !== this.myId) break;
+        // sin animación (modo rápido) no hace falta ceder el hilo
+        if (!window.__riskyFast) await new Promise((res) => setTimeout(res, 120));
+      }
+
+      this.hud.clearChoice();
+      this.hud.setHint('');
+      const conquered = this.state.territories[to].owner === this.myId;
+      if (conquered) {
+        this.selected = null;
+        this.render();
+        this.chooseSpoils(from, to);
+      } else {
+        toast(`${rounds} asaltos · −${lostDef} rivales · −${lostAtk} tuyas`, 'good', 2600);
       }
       this.selected = null;
       this.attacking = false;
       this.render();
     };
-    run().catch((err) => {
+
+    tick().catch((err) => {
       console.error(err);
+      this.hud.clearChoice();
       this.attacking = false;
       this.render();
     });

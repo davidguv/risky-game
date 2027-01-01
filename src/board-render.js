@@ -316,11 +316,52 @@ export class Board {
       const st = this.state.territories[t.id];
       const oc = st?.owner ? this.ownerColor(st.owner) : null;
       const g = this.tints[r];
-      g.alpha = st?.owner ? 0.62 : 0.0;
-      g.tint = oc ? oc.fill : 0x8fb34a;
+      if (oc) {
+        g.alpha = 0.78;
+        g.tint = oc.fill;
+      } else {
+        // sin dueño: gris cálido neutro (nunca verde, para no confundirse con el bosque)
+        g.alpha = 0.62;
+        g.tint = 0xb9b2a6;
+      }
     });
     this.paintLabels();
     this.setCursor(this.selector);
+  }
+
+  /** Bordes de cada zona para que ningún territorio se confunda con el terreno. */
+  paintBorders() {
+    if (!this.borders) {
+      this.borders = new Graphics();
+      this.marks.addChild(this.borders);
+    }
+    this.borders.clear();
+    if (!this.state) return;
+    this.territories.forEach((t, r) => {
+      const st = this.state.territories[t.id];
+      const oc = st?.owner ? this.ownerColor(st.owner) : null;
+      const color = oc ? oc.dark : 0x6f6a60;
+      for (const cell of t.cells) {
+        const x = cell % GRID;
+        const y = Math.floor(cell / GRID);
+        const p = toScreen(x, y);
+        // dibuja sólo los lados que separan de otra región
+        const same = (dx, dy) => {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) return false;
+          return this.state.territories[this.territories[r].id] && this.regionOfCell[ny * GRID + nx] === r;
+        };
+        const T = [p.x, p.y - HH];
+        const R = [p.x + HW, p.y];
+        const B = [p.x, p.y + HH];
+        const L = [p.x - HW, p.y];
+        if (!same(0, -1)) this.borders.moveTo(...T).lineTo(...R).stroke({ width: 1.6, color, alpha: 0.55 });
+        if (!same(1, 0)) this.borders.moveTo(...R).lineTo(...B).stroke({ width: 1.6, color, alpha: 0.55 });
+        if (!same(0, 1)) this.borders.moveTo(...B).lineTo(...L).stroke({ width: 1.6, color, alpha: 0.55 });
+        if (!same(-1, 0)) this.borders.moveTo(...L).lineTo(...T).stroke({ width: 1.6, color, alpha: 0.55 });
+      }
+    });
   }
 
   paintLabels() {
@@ -361,6 +402,8 @@ export class Board {
 
   /** Escenifica un ataque entre dos territorios (sin dados, con tropas moviéndose). */
   async animateClash(fromId, toId, result) {
+    // modo rápido (pruebas): se aplica el resultado sin animar
+    if (window.__riskyFast) return;
     const rFrom = this.territories.findIndex((t) => t.id === fromId);
     const rTo = this.territories.findIndex((t) => t.id === toId);
     if (rFrom < 0 || rTo < 0 || !this.state) return;

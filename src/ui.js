@@ -58,7 +58,7 @@ export function sheet(title, body, { onClose } = {}) {
   };
   const content = h('div', { class: 'sheet' });
   if (title) {
-    const closeBtn = h('button', { class: 'btn icon', 'aria-label': 'Cerrar', style: 'margin-left:auto;flex:none;background:#edf2f7' }, '✕');
+    const closeBtn = h('button', { class: 'btn icon', 'aria-label': 'Cerrar', style: 'margin-left:auto;flex:none;background:#edf2f7;font-size:18px;line-height:1' }, '×');
     closeBtn.onclick = close;
     content.append(h('div', { class: 'dlg-head' }, h('div', { class: 'dlg-title' }, title), closeBtn));
   }

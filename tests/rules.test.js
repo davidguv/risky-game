@@ -91,7 +91,7 @@ describe('reducer', () => {
     expect(s.phase).toBe(PHASE.ATTACK);
   });
 
-  it('atacar resta bajas, conquista y deja el hueco a ocupar', () => {
+  it('atacar conquista en el acto: el territorio pasa al atacante', () => {
     const s = newState('abc');
     s.players = [{ id: 'a', name: 'A', color: 'carmesi', hand: [] }, { id: 'b', name: 'B', color: 'cobalto', hand: [] }];
     for (const t of TERRITORY_IDS) s.territories[t] = { owner: 'a', troops: 1 };
@@ -99,10 +99,12 @@ describe('reducer', () => {
     s.territories.alberta = { owner: 'b', troops: 1 };
     s.phase = PHASE.ATTACK;
     expect(applyAction(s, { type: 'attack', from: 'alaska', to: 'alberta', dice: [1, 0] })).toBeNull();
-    expect(s.territories.alberta).toEqual({ owner: null, troops: 0 });
+    // conquista inmediata: nunca queda neutral (eso rompía el color y el flujo)
+    expect(s.territories.alberta).toEqual({ owner: 'a', troops: 1 });
     expect(s.territories.alaska.troops).toBe(5);
+    // después se refuerza la guarnición moviendo tropas
     expect(applyAction(s, { type: 'conquer', from: 'alaska', to: 'alberta', move: 4 })).toBeNull();
-    expect(s.territories.alberta).toEqual({ owner: 'a', troops: 4 });
+    expect(s.territories.alberta).toEqual({ owner: 'a', troops: 5 });
     expect(s.territories.alaska.troops).toBe(1);
   });
 

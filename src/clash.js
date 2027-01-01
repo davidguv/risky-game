@@ -4,11 +4,29 @@
 import { Container, Graphics, Text, TextStyle } from 'pixi.js';
 import { makeSoldier } from './soldier.js';
 
+/** Cuando está activo, las animaciones se resuelven al instante (pruebas y modo rápido). */
+export const FAST = {
+  get on() {
+    if (typeof window === 'undefined') return false;
+    if (window.__riskyFast === undefined) {
+      window.__riskyFast = new URLSearchParams(location.search).has('fast');
+    }
+    return !!window.__riskyFast;
+  },
+  set(v) {
+    if (typeof window !== 'undefined') window.__riskyFast = !!v;
+  },
+};
+
 const easeOut = (t) => 1 - (1 - t) ** 3;
 const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
 /** Anima un valor de 0 a 1 durante `ms` y llama a step en cada frame. */
 function tween(ms, step, ease = easeOut) {
+  if (FAST.on) {
+    step(1);
+    return Promise.resolve();
+  }
   return new Promise((resolve) => {
     const t0 = performance.now();
     const frame = (now) => {

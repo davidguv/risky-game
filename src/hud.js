@@ -66,7 +66,11 @@ export class Hud {
       const bar = h('div', { class: 'choice-bar' });
       for (const o of options) {
         const b = h('button', { class: `btn ${o.kind ?? ''}` }, o.label);
-        b.onclick = () => resolve(o.value);
+        b.onclick = () => {
+          o.onClick?.();
+          if (!o.stay) resolve(o.value);
+          else if (o.value !== undefined) resolve(o.value);
+        };
         bar.appendChild(b);
       }
       this.choiceEl = h('div', { class: 'choice-wrap' }, h('div', { class: 'choice-title' }, title), bar);

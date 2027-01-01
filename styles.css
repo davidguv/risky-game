@@ -52,6 +52,17 @@ body {
   inset: 0;
   pointer-events: none;
 }
+#hud {
+  z-index: 10;
+}
+/* las escenas (modales) SIEMPRE por encima del HUD */
+#scene-root {
+  z-index: 400;
+}
+#scene-root .sheet-scrim,
+#scene-root .scene {
+  z-index: 400;
+}
 #scene-root .scene {
   pointer-events: auto;
 }

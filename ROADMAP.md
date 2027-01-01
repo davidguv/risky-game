@@ -14,6 +14,24 @@ sin las tres.
 - [ ] **Muñecos más realistas**: soldado low-poly con casco, cuerpo, brazos, piernas y
       armas por tribu/color; varias poses (en formación, marchando, combate).
 
+## Feedback del 1-ene (prioridad alta)
+
+- [ ] **Ninguna zona sin color**: hoy los territorios sin dueño se pintan con el tono del continente y
+      el verde se confunde con el bosque. Todos los territorios deben llevar color de dueño visible
+      desde el reparto, y el terreno debe distinguirse del tinte (borde + saturación distinta).
+- [ ] **Soldados más realistas**: proporciones humanas, piernas y brazos articulados en la pose,
+      casco con visera, capa y escudo con emblema por tribu; sombra propia y escala por zoom.
+- [ ] **Ritmo de ataque mucho más fluido**: hoy cada ronda vuelve a preguntar «¿seguir?» y corta el
+      juego. Debe ser un combate continuo: se lanza el asalto, las rondas se resuelven seguidas con
+      animación corta y el jugador solo decide cuándo retirarse (botón siempre a mano), con opción
+      «asalto automático» que resuelve hasta conquistar o quedarse sin tropas.
+- [ ] Resumen de bajas por asalto en una línea, no una ventana por ronda.
+
+- [ ] **Efectos sonoros** (prioridad alta): audio sintetizado con WebAudio, sin ficheros ni
+      licencias. Tambores al empezar turno, choque de armas y gritos al asaltar, fanfarria al
+      conquistar, campanas al perder territorio, tic al colocar refuerzos. Botón de silencio
+      persistente y respeto por el silencio del sistema. Nada de música hasta tener todo lo demás.
+
 ## Siguiente
 
 - [ ] Animación de conquista: la bandera del dueño ondea y el territorio cambia de color.

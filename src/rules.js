@@ -18,7 +18,8 @@ export const MAX_PLAYERS = 6;
 export const COLORS = [
   { id: 'carmesi', name: 'Carmesí', fill: '#e0443f', light: '#ff8a7e', dark: '#8d1f1c', ring: '#ffd0cb' },
   { id: 'cobalto', name: 'Cobalto', fill: '#3570d6', light: '#78a6ff', dark: '#1b3f83', ring: '#cfe0ff' },
-  { id: 'verde', name: 'Verde', fill: '#3fa65a', light: '#83dc9c', dark: '#1f5e31', ring: '#cdf2d8' },
+  // el antiguo verde se confundía con el bosque: ahora es un verde azulado profundo
+  { id: 'verde', name: 'Jade', fill: '#0f9d8f', light: '#4fd8c8', dark: '#085f57', ring: '#b8f2ea' },
   { id: 'ambar', name: 'Ámbar', fill: '#dc9a20', light: '#ffd47a', dark: '#8a5c05', ring: '#ffeec4' },
   { id: 'violeta', name: 'Violeta', fill: '#9157d4', light: '#c9a4ff', dark: '#542a85', ring: '#ead9ff' },
   { id: 'turquesa', name: 'Turquesa', fill: '#1f9e9e', light: '#6fe0dd', dark: '#0d5c5c', ring: '#c9f7f4' },
@@ -180,19 +181,24 @@ export function applyAction(state, action) {
       state.territories[action.from].troops -= action.dice[1];
       state.territories[action.to].troops -= action.dice[0];
       if (state.territories[action.to].troops <= 0) {
-        state.territories[action.to].troops = 0;
-        state.territories[action.to].owner = null;
+        // Conquista inmediata: nunca se deja un territorio neutral a 0 (rompía el flujo y el color).
+        // Ocupa 1 tropa como mínimo; el atacante puede reforzar la guarnición después.
+        state.territories[action.to] = { owner: me, troops: 1 };
+        state.territories[action.from].troops = Math.max(1, state.territories[action.from].troops);
+        state.lastConquest = action.to;
       }
       return null;
     }
     case 'conquer': {
+      // Mueve refuerzos del origen al territorio recién conquistado.
       const me = state.players[state.turn].id;
-      if (state.territories[action.to].owner !== null) return { error: 'No está vacío' };
       if (state.territories[action.from].owner !== me) return { error: 'No es tuyo' };
+      if (state.territories[action.to].owner !== me) return { error: 'No es tuyo el destino' };
+      if (!neighbors(action.from).includes(action.to)) return { error: 'No son vecinos' };
       const move = Math.min(action.move, state.territories[action.from].troops - 1);
       if (move < 1) return { error: 'Falta una tropa en el origen' };
       state.territories[action.from].troops -= move;
-      state.territories[action.to] = { owner: me, troops: move };
+      state.territories[action.to].troops += move;
       return null;
     }
     case 'fortify': {
