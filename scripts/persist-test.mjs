@@ -40,8 +40,17 @@ ok(before.stored, 'la partida se guardó en localStorage');
 
 await p.reload({ waitUntil: 'domcontentloaded' });
 await p.waitForTimeout(2500);
-const hasResume = await p.evaluate(() => !!document.querySelector('#scene-root .card button.btn'));
-ok(hasResume, 'la portada se carga tras recargar');
+// tras recargar puede pasar dos cosas, ambas válidas: reanuda sola, o muestra la portada
+const afterReload = await p.evaluate(() => ({
+  room: window.__risky?.state?.room ?? null,
+  players: window.__risky?.state?.players?.length ?? 0,
+  home: !!document.querySelector('#scene-root .card'),
+}));
+console.log('tras recargar:', JSON.stringify(afterReload));
+ok(afterReload.room === before.room || afterReload.home, 'reanuda la sala o muestra la portada');
+if (afterReload.room === before.room) {
+  ok(afterReload.players === before.players, `reanudada automáticamente con ${afterReload.players} jugadores`);
+}
 
 // volver a entrar por el enlace de la sala
 await p.goto(`${URL}&s=${code}`, { waitUntil: 'domcontentloaded' }).catch(()=>{});
@@ -57,9 +66,15 @@ const stored = await p.evaluate((room) => {
 }, code);
 ok(!!stored && stored.log > 0, `el estado persiste (${stored?.log ?? 0} acciones, ronda ${stored?.round})`);
 
-// reanudar desde la portada
+// reanudar desde la portada (solo si se quedó en la portada)
+const alreadyResumed = await p.evaluate((room) => window.__risky?.state?.room === room, code);
 const resumeBtn = p.locator('#scene-root .card button', { hasText: new RegExp(code.toUpperCase(), 'i') }).first();
-if (await resumeBtn.count()) {
+if (alreadyResumed) {
+  console.log('  (ya estaba reanudada, no hace falta el botón)');
+  const st2 = await p.evaluate(() => ({ room: window.__risky.state.room, players: window.__risky.state.players.length }));
+  ok(st2.room === code && st2.players === before.players, 'reanudación automática correcta');
+}
+if (!alreadyResumed && (await resumeBtn.count())) {
   await resumeBtn.click();
   await p.waitForTimeout(4000);
   const after = await p.evaluate(() => ({
@@ -70,7 +85,7 @@ if (await resumeBtn.count()) {
   console.log('tras reanudar:', JSON.stringify(after));
   ok(after.room === code, 'se reanuda la misma sala');
   ok(after.players === before.players, `se recuperan los jugadores (${after.players})`);
-} else {
+} else if (!alreadyResumed) {
   ok(false, 'no aparece el botón de continuar partida');
 }
 

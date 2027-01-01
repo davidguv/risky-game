@@ -415,6 +415,34 @@ export class Board {
     if (result.conquer) await burst(this.fx, b.x, b.y - 6, 0xffe066, 12);
   }
 
+  /** Celebración de conquista: la zona late con el color del nuevo dueño. */
+  async celebrateConquest(territoryId, ownerId) {
+    if (window.__riskyFast) return;
+    const r = this.territories.findIndex((t) => t.id === territoryId);
+    if (r < 0) return;
+    const oc = this.ownerColor(ownerId);
+    const g = this.tints[r];
+    if (!g) return;
+    const base = g.alpha;
+    const p = this.centerOf(r);
+    await new Promise((resolve) => {
+      const t0 = performance.now();
+      const step = (now) => {
+        if (g.destroyed) return resolve();
+        const t = Math.min(1, (now - t0) / 700);
+        // dos pulsos de brillo
+        g.alpha = base + Math.sin(t * Math.PI * 3) * 0.22 * (1 - t);
+        if (t < 1) requestAnimationFrame(step);
+        else {
+          g.alpha = base;
+          resolve();
+        }
+      };
+      requestAnimationFrame(step);
+    });
+    await burst(this.fx, p.x, p.y - 6, oc?.light ? parseInt(oc.light.slice(1), 16) : 0xffe066, 14);
+  }
+
   /* ------------------------------------------------------------ interacción */
   bindInput() {
     const canvas = this.app.canvas;

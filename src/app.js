@@ -42,7 +42,14 @@ window.addEventListener('pointerdown', () => unlockAudio(), { once: true });
     'position:fixed;top:calc(8px + env(safe-area-inset-top));right:10px;width:44px;height:44px;border-radius:50%;border:0;background:rgba(14,26,42,.85);color:#fff;font-size:20px;font-weight:800;display:none;place-items:center;z-index:9999;cursor:pointer;box-shadow:0 4px 12px #0005';
   btn.onclick = () => closeTop();
   document.body.appendChild(btn);
-  const sync = () => (btn.isConnected ? (btn.style.display = hasOverlay() ? 'grid' : 'none') : null);
+  const sync = () => {
+    if (!btn.isConnected) return null;
+    // la portada y la sala de espera tienen sus propios botones: el ✕ es solo para hojas/modales
+    const overlay = [...document.querySelectorAll('#scene-root > .sheet-scrim, #scene-root > .scene')].some(
+      (el) => !el.classList.contains('home-scene') && !el.querySelector('.code-big'),
+    );
+    btn.style.display = overlay ? 'grid' : 'none';
+  };
   window.__riskyCloseObserver?.disconnect();
   window.__riskyCloseObserver = new MutationObserver(sync);
   window.__riskyCloseObserver.observe(document.getElementById('scene-root'), { childList: true });
@@ -60,7 +67,14 @@ function installCloseButton() {
     'position:fixed;top:calc(8px + env(safe-area-inset-top));right:10px;width:44px;height:44px;border-radius:50%;border:0;background:rgba(14,26,42,.85);color:#fff;font-size:20px;font-weight:800;display:none;place-items:center;z-index:9999;cursor:pointer;box-shadow:0 4px 12px #0005';
   btn.onclick = () => closeTop();
   document.body.appendChild(btn);
-  const sync = () => (btn.isConnected ? (btn.style.display = hasOverlay() ? 'grid' : 'none') : null);
+  const sync = () => {
+    if (!btn.isConnected) return null;
+    // la portada y la sala de espera tienen sus propios botones: el ✕ es solo para hojas/modales
+    const overlay = [...document.querySelectorAll('#scene-root > .sheet-scrim, #scene-root > .scene')].some(
+      (el) => !el.classList.contains('home-scene') && !el.querySelector('.code-big'),
+    );
+    btn.style.display = overlay ? 'grid' : 'none';
+  };
   window.__riskyCloseObserver?.disconnect();
   window.__riskyCloseObserver = new MutationObserver(sync);
   window.__riskyCloseObserver.observe(document.getElementById('scene-root'), { childList: true });
@@ -485,7 +499,7 @@ class App {
       h('p', { class: 'muted small', style: 'margin-top:14px' }, 'La partida viaja cifrada (DTLS) entre los navegadores.'),
       h('p', { class: 'small muted', style: 'opacity:.55;margin:2px 0 0' }, `v${APP_VERSION}`),
     );
-    const host = h('div', { class: 'scene' }, card);
+    const host = h('div', { class: 'scene home-scene' }, card);
     document.getElementById('scene-root').appendChild(host);
     this.homeEl = host;
     setTimeout(() => nameInput.focus(), 150);
@@ -984,6 +998,7 @@ class App {
         // conquista = el dueño ha cambiado (el reducer nunca deja el territorio neutro)
         if (this.state.territories[to].owner === this.myId && before !== this.myId) {
           sfx.conquer();
+          this.board.celebrateConquest(to, this.myId);
           break;
         }
         sfx.clash();
