@@ -3,7 +3,7 @@ const b = await chromium.launch({ executablePath: process.env.CHROME, args:['--n
 const p = await b.newPage({ viewport:{width:390,height:844} });
 let fallos=0; const ok=(c,m)=>{console.log(c?'  OK  '+m:'FALLA  '+m); if(!c)fallos++;};
 const errs=[]; p.on('pageerror',e=>errs.push(e.message.slice(0,80)));
-await p.goto('http://127.0.0.1:8097/?test=1',{waitUntil:'domcontentloaded'});
+await p.goto((process.env.URL || 'http://127.0.0.1:8097/') + '?test=1',{waitUntil:'domcontentloaded'});
 await p.waitForTimeout(2200);
 await p.evaluate(()=>{try{localStorage.removeItem('risky:tutorial')}catch(e){}});
 await p.evaluate(()=>window.__risky.startSolo(2,'normal',{mapId:'world'}));
