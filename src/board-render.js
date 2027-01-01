@@ -291,6 +291,12 @@ export class Board {
     const sunPos = toScreen(2, 2);
     if (this.waterFx.sun) this.waterFx.sun.position.set(sunPos.x, sunPos.y);
 
+    // IMPORTANTE: el encuadre se aplica al final, cuando customBounds ya está calculado. Antes
+    // había un resize() a mitad del método, que dejaba didFit=true con el zoom viejo y luego
+    // ningún ajuste posterior llegaba a aplicarse (el mapa se veía pequeñísimo y descentrado).
+    this.didFit = false;
+    this.resize();
+
 
     const grain = new Sprite(makeGrainTexture(Math.round(bounds.w * 1.4) || 512, Math.round(bounds.h * 1.4) || 512, 7));
     grain.anchor.set(0.5);
@@ -744,36 +750,48 @@ export class Board {
   }
 
   /**
-   * Soldados 3D en formación (3 por fila, las traseras más pequeñas).
+   * UNA unidad 3D por territorio, grande y legible, estilo Polytopia.
    *
-   * NO se tiñen: el tinte multiplica el color base y un soldado claro acababa hecho una silueta
-   * roja sin rasgos. El bando se marca con un ANILLO de color a los pies, que es lo que se lee
-   * de un vistazo y además no tapa la figura.
+   * Antes se ponían 3-5 soldados por ejército: con 42 territorios eran ~126 figuritas de 7 px
+   * que ensuciaban el mapa y no dejaban leer nada. Una sola figura grande se ve mejor, ocupa
+   * menos y se identifica de un vistazo. El número de tropas va encima, con contraste.
+   *
+   * No se tiñe (el tinte multiplica y convertía al soldado en una silueta roja): el bando se
+   * marca con un disco de color bajo los pies.
    */
   formacion3d(troops, oc) {
     if (!this.assets?.listo) return null;
     const tira = this.assets.tira('soldier', 'idle');
     if (!tira) return null;
     const c = new Container();
-    const mostrados = Math.min(Math.max(1, troops), 5);
-    const altoBase = 26; // px: se lee el soldado sin tapar la casilla
-    for (let i = 0; i < mostrados; i++) {
-      const fila = Math.floor(i / 3);
-      const col = i % 3;
-      const sp = new Sprite(tira.frame(0));
-      sp.anchor.set(0.5, 1);
-      sp.scale.set((altoBase - fila * 4) / 77);
-      sp.x = (col - 1) * 12 + (fila === 1 ? 6 : 0);
-      sp.y = -fila * 6;
-      c.addChild(sp);
-    }
-    // banda de bando a los pies: el color del dueño, sin tocar la figura. Se centra con la
-    // formación (la fila de atrás está desplazada 6 px) y se ensancha según cuántos soldados hay.
-    const anchoBanda = mostrados <= 1 ? 10 : mostrados <= 3 ? 19 : 26;
-    const banda = new Graphics();
-    banda.ellipse(mostrados > 3 ? 3 : 0, 2, anchoBanda, 5).fill({ color: oc.fill, alpha: 0.8 });
-    banda.ellipse(mostrados > 3 ? 3 : 0, 2, anchoBanda, 5).stroke({ width: 1.2, color: oc.dark ?? oc.fill, alpha: 0.9 });
-    c.addChildAt(banda, 0);
+
+    // disco de bando bajo los pies: identifica el ejército sin tapar la figura
+    const disco = new Graphics();
+    disco.ellipse(0, 1, 9, 3.6).fill({ color: oc.fill, alpha: 0.95 });
+    disco.ellipse(0, 1, 9, 3.6).stroke({ width: 1, color: oc.dark ?? oc.fill, alpha: 0.95 });
+    c.addChild(disco);
+
+    // un único soldado, alto (~30 px): la silueta humana se reconoce
+    const sp = new Sprite(tira.frame(0));
+    sp.anchor.set(0.5, 1);
+    sp.scale.set(30 / 77);
+    c.addChild(sp);
+
+    // contador grande con borde: es el dato que se mira al decidir un ataque
+    const texto = new Text({
+      text: String(troops),
+      style: new TextStyle({
+        fontFamily: 'system-ui, sans-serif',
+        fontSize: 15,
+        fontWeight: '900',
+        fill: 0xffffff,
+        stroke: { color: 0x10202f, width: 4 },
+      }),
+    });
+    texto.anchor.set(0.5, 0.5);
+    texto.y = -26;
+    c.addChild(texto);
+
     c.label = 'army3d';
     return c;
   }
@@ -973,9 +991,34 @@ export class Board {
       x = nx;
       y = ny;
     }
-    const a = x / HW;
-    const b = y / HH;
-    return { x: Math.round((a + b) / 2), y: Math.round((b - a) / 2) };
+    // Inverso de la proyección (x-y, x+y):
+    //   x_screen = (gx - gy) * HW  ,  y_screen = (gx + gy) * HH
+    // resolviendo: gx = (x/HW + y/HH)/2 , gy = (y/HH - x/HW)/2
+    // BUG ARREGLADO: se estaba redondeando el resumen en vez de buscar la casilla cuyo HEXÁGONO
+    // contiene el punto. Con rombos colaba; con hexágonos elegía el territorio de al lado, así
+    // que al tocar un territorio propio se seleccionaba otro y no se podía atacar.
+    const fx = (x / HW + y / HH) / 2;
+    const fy = (y / HH - x / HW) / 2;
+    let mejor = { x: Math.round(fx), y: Math.round(fy) };
+    let mejorDist = Infinity;
+    // se buscan las casillas vecinas y se elige la que de verdad contiene el punto
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const gx = Math.round(fx) + dx;
+        const gy = Math.round(fy) + dy;
+        if (gx < 0 || gy < 0 || gx >= GRID || gy >= GRID) continue;
+        const p = toScreen(gx, gy);
+        const dxp = x - p.x;
+        const dyp = y - p.y;
+        // distancia normalizada a la forma del hexágono
+        const d = Math.max(Math.abs(dxp) / HW, Math.abs(dyp) / HH + Math.abs(dxp) / (HW * 2));
+        if (d < mejorDist) {
+          mejorDist = d;
+          mejor = { x: gx, y: gy };
+        }
+      }
+    }
+    return mejor;
   }
 
   regionAt(sx, sy) {
@@ -1039,6 +1082,33 @@ export class Board {
     return true;
   }
 
+  /**
+   * Centra la vista en el CENTRO DE MI IMPERIO, no en una casilla concreta.
+   * Arrancar centrado en un territorio de costa dejaba media pantalla de océano vacío. Lo que
+   * el jugador quiere ver al empezar son sus tierras.
+   */
+  focusEmpire(playerId, zoomFactor = null) {
+    if (!this.state) return false;
+    const mios = this.territories.filter((t) => this.state.territories[t.id]?.owner === playerId);
+    if (!mios.length) return false;
+    // centroide en coordenadas de casilla de todos mis territorios
+    let sx = 0, sy = 0;
+    for (const t of mios) { sx += t.cx; sy += t.cy; }
+    const cx = sx / mios.length, cy = sy / mios.length;
+    const w = this.host.clientWidth;
+    const h = this.host.clientHeight;
+    const base = this.fitInfo?.fitZoom ?? this.cam.zoom;
+    const z = zoomFactor === null ? this.cam.zoom : Math.min(this.maxZoom, Math.max(this.minZoom, base * zoomFactor));
+    const p = toScreen(cx, cy);
+    const arriba = 96;
+    const abajo = this.customBounds ? 210 : 150;
+    const centroY = arriba + (h - arriba - abajo) / 2;
+    this.cam.zoom = z;
+    this.cam.x = w / 2 - p.x * z;
+    this.cam.y = centroY - p.y * z;
+    return true;
+  }
+
   /** Centra la vista en un territorio concreto (arranque en móvil y al empezar turno). */
   focusTerritory(territoryId, zoomFactor = 2.15) {
     const r = this.territories.findIndex((t) => t.id === territoryId);
@@ -1048,10 +1118,16 @@ export class Board {
     const w = this.host.clientWidth;
     const h = this.host.clientHeight;
     const base = this.fitInfo?.fitZoom ?? this.cam.zoom;
-    const z = Math.min(this.maxZoom, base * zoomFactor);
+    const z = Math.min(this.maxZoom, Math.max(this.minZoom, base * zoomFactor));
     this.cam.zoom = z;
+    // Se centra en la ZONA JUGABLE, no en la pantalla: arriba está el marcador y abajo el panel
+    // de acciones, así que centrar en h/2 dejaba el territorio medio tapado y medio océano
+    // ocupando la parte de arriba.
+    const arriba = 96;
+    const abajo = this.customBounds ? 210 : 150;
+    const centroY = arriba + (h - arriba - abajo) / 2;
     this.cam.x = w / 2 - p.x * z;
-    this.cam.y = h / 2 - p.y * z;
+    this.cam.y = centroY - p.y * z;
   }
 
   resize() {
@@ -1099,14 +1175,17 @@ export class Board {
     // El mundo es 2:1 y la pantalla del móvil es vertical: el encuadre completo lo deja en una
     // franja con casillas de 4 px, imposibles de tocar. Se garantiza un mínimo legible (casilla
     // de ~14 px) y se deja el resto al paneo; «ver todo» sigue disponible para la vista global.
-    const minLegible = portrait && !this.thematic ? 14 / TILE_W : 0;
-    const zoomIn = this.customBounds
-      ? this.thematic
-        ? fitZoom
-        : Math.max(fitZoom, minLegible)
-      : portrait
-        ? Math.min(this.maxZoom, Math.max(fitZoom * 1.55, minLegible))
-        : fitZoom;
+    // En vertical el mundo NO se muestra entero: 42 territorios en 390 px son 7 px cada uno y no
+    // se puede ni tocar. Se arranca con casilla de ~22 px (zoom ~1,1) y el jugador panea; el
+    // botón «ver todo» sigue estando para la vista global.
+    // Cuidado con la trampa que hubo aquí: el mapa del MUNDO también tiene customBounds (su caja
+    // de tierra), así que no basta con mirar customBounds para saber si es temático. Se decide
+    // por `this.thematic`, que es el dato bueno.
+    const CÓMODO = portrait && !this.thematic ? 22 / TILE_W : 0;
+    const zoomIn = this.thematic
+      ? fitZoom // temáticos: el mapa entero, que son pequeñas masas y se leen bien
+      : Math.max(fitZoom, CÓMODO);
+    if (window.__riskyDebugZoom) console.log('[zoom] thematic', this.thematic, 'portrait', portrait, 'fit', fitZoom.toFixed(3), 'comodo', CÓMODO.toFixed(3), 'zoomIn', zoomIn.toFixed(3), 'didFit', this.didFit); // mundo: al menos casilla de 22 px, y se panea
     // al acercar por encima del encuadre completo, el centro de atención es el territorio propio
     this.necesitaCentrar = zoomIn > fitZoom * 1.02;
 

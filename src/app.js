@@ -317,7 +317,8 @@ class App {
     this.hud.showGame();
     this.lastTurn = null;
     this.render();
-    this.maybeTutorial();
+    // el tutorial solo tiene sentido cuando es TU turno; si empieza el bot, espera
+    if (this.state.players[this.state.turn]?.id === this.myId) this.maybeTutorial();
     // la vista puede venir de la portada: reencuadrar al empezar
     this.board?.refit();
     // Al arrancar en el móvil se enfoca mi territorio... salvo en los mapas temáticos, que se
@@ -327,7 +328,11 @@ class App {
       const first = ownedTerritories(this.state, mine.id)[0];
       // El mapa del MUNDO no se acerca al arrancar: en un Risk lo primero que necesitas es ver
       // el reparto completo. Se enfoca el territorio solo si el jugador quiere, tocándolo.
-      if (first && this.board?.thematic) setTimeout(() => this.board.focusTerritory(first, 1.65), 300);
+      // Con el mapa cerca (vertical), centrar en mi territorio: si no, se ve una esquina al azar.
+      // OJO: focusTerritory recalcula el zoom como fitZoom * factor, así que un factor 1.0
+      // devolvía el zoom al encuadre completo y anulaba el arranque cómodo. Se pasa el factor
+      // que corresponde al zoom actual para CONSERVARLO y solo centrar la vista.
+      if (first) setTimeout(() => this.board?.focusEmpire(this.myId), 320);
     }
     toast(`Partida en solitario contra ${botCount} ${botCount === 1 ? 'rival' : 'rivales'} (${BOT_LEVELS[level]})`, 'good', 3200);
   }
@@ -749,7 +754,8 @@ class App {
     this.hud.showGame();
     this.lastTurn = null;
     this.render();
-    this.maybeTutorial();
+    // el tutorial solo tiene sentido cuando es TU turno; si empieza el bot, espera
+    if (this.state.players[this.state.turn]?.id === this.myId) this.maybeTutorial();
     // la vista puede venir de la portada: reencuadrar al empezar
     this.board?.refit();
     // Al arrancar en el móvil se enfoca mi territorio... salvo en los mapas temáticos, que se
@@ -759,7 +765,8 @@ class App {
       const first = ownedTerritories(this.state, mine.id)[0];
       // El mapa del MUNDO no se acerca al arrancar: en un Risk lo primero que necesitas es ver
       // el reparto completo. Se enfoca el territorio solo si el jugador quiere, tocándolo.
-      if (first && this.board?.thematic) setTimeout(() => this.board.focusTerritory(first, 1.65), 300);
+      // Con el mapa cerca (vertical), centrar en mi territorio: si no, se ve una esquina al azar.
+      if (first && !this.board?.thematic) setTimeout(() => this.board.focusTerritory(first, 1.0), 320);
     }
     markPresent(room, this.myId, { name: this.me?.name });
     if (this.state.phase === PHASE.LOBBY) this.openLobby();

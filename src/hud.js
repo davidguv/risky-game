@@ -17,10 +17,15 @@ export class Hud {
     const top = h('div', { class: 'hud-top' });
     this.btnMenu = h('button', { class: 'icon-disc', 'aria-label': 'Menú', title: 'Menú' }, '☰');
     this.btnMenu.onclick = () => this.a.onMenu();
+    // Rótulos CORTOS: en un móvil de 390 px los cuatro datos ocupan 209 px y el hueco útil es
+    // menor, así que «Refuerzos» y «Territorio» se pegaban uno a otro. Con 4 letras caben
+    // holgados y se entienden igual (el título largo queda en el tooltip).
     this.turnStat = stat('Turno', '—');
-    this.pendingStat = stat('Refuerzos', '0');
-    this.scoreStat = stat('Territorio', '0');
+    this.pendingStat = stat('Refuer.', '0');
+    this.scoreStat = stat('Terr.', '0');
     this.roundStat = stat('Ronda', '1');
+    this.pendingStat.title = 'Refuerzos sin colocar';
+    this.scoreStat.title = 'Territorios que controlas';
     this.btnDay = h('button', { class: 'icon-disc', 'aria-label': 'Diálogo', html: ico('chat') });
     this.btnDay.onclick = () => this.a.onChat();
     top.append(this.btnMenu, h('div', { class: 'stats' }, this.turnStat.el, this.pendingStat.el, this.scoreStat.el, this.roundStat.el), this.btnDay);
@@ -151,7 +156,11 @@ export class Hud {
     const me = state.players.find((p) => p.id === meId);
     const cur = state.players[state.turn];
     const myTurn = cur?.id === meId;
-    this.turnStat.set(cur ? `${cur.name}${myTurn ? ' (tú)' : ''}` : '—', cur ? colorOf(COLORS, cur.color).fill : '#fff');
+    // El nombre se recorta: «General (tú)» ocupaba 94 px y empujaba el resto del marcador.
+    // Quién juega se ve por el color y por el propio nombre; «tú» va al tooltip.
+    const nombre = cur ? String(cur.name ?? '').slice(0, 9) : '';
+    this.turnStat.set(cur ? (myTurn ? `${nombre} ▸` : nombre) : '—', cur ? colorOf(COLORS, cur.color).fill : '#fff');
+    this.turnStat.el.title = myTurn ? 'Es tu turno' : `Turno de ${cur?.name ?? '—'}`;
     const reinf = myTurn ? state.pending : 0;
     this.pendingStat.set(String(reinf), reinf > 0 ? 'urgent' : '');
     const mine = ownedTerritories(state, meId).length;

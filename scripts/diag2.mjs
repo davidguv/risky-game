@@ -1,0 +1,10 @@
+import { chromium } from 'playwright-core';
+const b = await chromium.launch({ executablePath: process.env.CHROME, args:['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
+const p = await b.newPage({ viewport:{width:390,height:844}, deviceScaleFactor:1 });
+p.on('console', m => { if (m.text().includes('[zoom]')) console.log('  ', m.text()); });
+await p.goto('http://127.0.0.1:8097/?fast=1&test=1',{waitUntil:'domcontentloaded'});
+await p.evaluate(()=>{ window.__riskyDebugZoom = true; });
+await p.waitForTimeout(1500);
+await p.evaluate(()=>window.__risky.startSolo(2,'normal',{mapId:'world'}));
+await p.waitForTimeout(4000);
+await b.close();
