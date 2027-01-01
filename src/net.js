@@ -318,6 +318,45 @@ export class Net {
     return false;
   }
 
+  /** Reintenta la conexión con el anfitrión (tras una caída o al reabrirse la sala). */
+  async reconnectToHost() {
+    if (this.isHost || this.closed || !this.code) return false;
+    if (this.hostConn?.open) return true;
+    // si el broker se cayó, reconectar la señalización
+    if (this.peer?.disconnected) {
+      try {
+        this.peer.reconnect();
+        await new Promise((r) => setTimeout(r, 800));
+      } catch {
+        return false;
+      }
+    }
+    if (!this.peer || this.peer.destroyed) return false;
+    try {
+      const conn = this.peer.connect(hostPeerId(this.code), { reliable: true, metadata: { uid: this.uid, v: APP_VERSION } });
+      this.hostConn = conn;
+      this.wire(conn, () => conn.send({ t: 'hello', uid: this.uid }));
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('timeout')), 10000);
+        if (conn.open) {
+          clearTimeout(timer);
+          return resolve();
+        }
+        conn.on('open', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        conn.on('error', () => {
+          clearTimeout(timer);
+          reject(new Error('error'));
+        });
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Avisa de que sigo en línea (se reenvía a todos en el anfitrión). */
   publishPresence(pid, name) {
     const msg = { t: 'presence', pid, name };

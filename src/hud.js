@@ -54,6 +54,21 @@ export class Hud {
     for (const [k, b] of [['reinforce', this.bReinforce], ['attack', this.bAttack], ['move', this.bMove]]) b.classList.toggle('active', k === mode);
   }
 
+  /** Aviso de que estás jugando en local sin el anfitrión (se sincronizará al volver). */
+  setOffline(off) {
+    if (off === this._offline) return;
+    this._offline = off;
+    if (off) {
+      if (!this.offlineBadge) {
+        this.offlineBadge = h('div', { class: 'offline-badge' }, 'Sin anfitrión · jugando en local');
+        this.top.appendChild(this.offlineBadge);
+      }
+      this.offlineBadge.style.display = 'block';
+    } else if (this.offlineBadge) {
+      this.offlineBadge.style.display = 'none';
+    }
+  }
+
   /** Texto de ayuda sobre el mapa. */
   setHint(text) {
     if (this.hint && text !== undefined) this.hint.textContent = text;

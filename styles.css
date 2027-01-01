@@ -823,3 +823,19 @@ p {
   text-align: center;
   margin-bottom: 4px;
 }
+
+/* aviso de partida en local sin anfitrión */
+.offline-badge {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 6px;
+  background: #b7791f;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px #0004;
+}

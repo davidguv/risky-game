@@ -119,6 +119,8 @@ class App {
     this.selected = null;
     this.shownWinner = false;
     this.askNameDone = false;
+    this.pendingSync = []; // acciones jugadas sin anfitrión, a enviar al reconectar
+    this.hostSeenAt = Date.now(); // última señal de vida del anfitrión
     this.solo = null; // { bots:[{id,level}], timer }
     this.botTick = null;
   }
@@ -184,6 +186,18 @@ class App {
     // API de pruebas (solo con ?test / ?fast): jugar por intenciones y comprobar invariantes
     if (TEST_MODE) installTestApi(this);
 
+    // Si soy invitado y pierdo al anfitrión, reintento cada 10 s (la sala puede reabrirse).
+    setInterval(async () => {
+      if (this.solo || this.isHost || !this.net) return;
+      if (this.hostOnline()) return;
+      const ok = await this.net.reconnectToHost();
+      if (ok) {
+        this.hostSeenAt = Date.now();
+        this.flushPendingSync();
+        this.render();
+      }
+    }, 10000);
+
     // guardado periódico: la partida nunca se pierde por cerrar el navegador
     setInterval(() => {
       if (this.state?.room && !this.solo) this.persist();
@@ -233,13 +247,21 @@ class App {
       this.planBots();
       return;
     }
-    if (!this.isHost && !this.net?.hostConn?.open) return toast('Sin conexión con el anfitrión', 'bad');
-    // En P2P solo el anfitrión ordena: el invitado envía y espera el eco para aplicar.
+    // Sin anfitrión conectado el invitado NO se queda bloqueado: juega su copia en local y
+    // guarda la acción como pendiente de reconciliar (ver flushPending al reconectar).
+    if (!this.isHost && !this.hostOnline()) {
+      const item = wrap(this.myId, action);
+      item.offline = true;
+      item.ts = Date.now();
+      this.log.push(item);
+      this.flush();
+      this.pendingSync.push(item);
+      this.persist();
+      toast('Sin anfitrión: jugada guardada, se sincronizará al volver', '', 2200);
+      return;
+    }
     const ok = this.net.publish(wrap(this.myId, action));
     if (!ok) return;
-    if (this.isHost) {
-      // al entrar al log se dispara onAction y flush() la aplica
-    }
   }
 
   onStarted() {
@@ -368,6 +390,8 @@ class App {
     this.hud.update(this.state, this.myId, this.hintText());
     this.board?.setCursor(this.selected);
     this.board?.setTargets(this.legalTargets());
+    // aviso permanente si estoy jugando en local sin anfitrión
+    this.hud.setOffline?.(!this.isHost && !this.solo && !this.hostOnline());
     if (this.lobbyEl) this.renderLobby();
     if (this.state.phase === PHASE.DONE && !this.shownWinner) {
       this.shownWinner = true;
@@ -605,16 +629,24 @@ class App {
     const wasHost = saved.hostId === this.myId;
     this.net = this.newNet();
     if (wasHost) {
-      try {
-        await this.net.host(room);
-        toast('Sala reabierta. Comparte el enlace cuando quieras.', 'good', 3000);
-      } catch (e) {
-        if (e.code === 'taken') {
-          toast('La sala sigue abierta en otro dispositivo; entras como invitado', '', 3000);
-          try { await this.net.join(room); } catch { /* sin red: se juega en local */ }
-        } else {
-          toast('Sin red: sigues jugando en local', '', 2600);
+      // Si el broker conserva el id (caída brusca), se reintenta antes de degradar a invitado.
+      let opened = false;
+      for (let attempt = 0; attempt < 3 && !opened; attempt++) {
+        try {
+          await this.net.host(room);
+          opened = true;
+        } catch (e) {
+          if (e.code === 'taken') {
+            await new Promise((r) => setTimeout(r, 1500 + attempt * 1500));
+            continue;
+          }
+          break;
         }
+      }
+      if (opened) {
+        toast('Sala reabierta. Comparte el enlace cuando quieras.', 'good', 3000);
+      } else {
+        toast('Sin red: sigues jugando en local', '', 2600);
       }
     } else {
       try { await this.net.join(room); } catch { toast('Sin red: sigues jugando en local', '', 2600); }
@@ -647,13 +679,18 @@ class App {
   newNet() {
     const net = new Net({
       onOpen: () => {
+        this.hostSeenAt = Date.now();
         if (this.lobbyEl) this.renderLobby();
+        this.flushPendingSync();
       },
       onClose: () => {
+        this.hostSeenAt = 0; // ausente de inmediato
         if (this.lobbyEl) this.renderLobby();
-        if (!this.isHost && !this.homeEl) toast('Se ha cortado la conexión con el anfitrión', 'bad', 4200);
+        if (!this.isHost && !this.homeEl) toast('Anfitrión desconectado: sigues jugando en local', '', 4200);
+        this.render();
       },
       onSync: (actions) => {
+        this.hostSeenAt = Date.now();
         this.persistSoon();
         // estado completo al entrar: se reemplaza el log local y se reproduce
         this.log = actions.slice();
@@ -671,6 +708,7 @@ class App {
         }
       },
       onAction: (item) => {
+        this.hostSeenAt = Date.now();
         // toda acción (propia, del anfitrión o rebotada) entra por el log y se aplica en el mismo orden
         this.log.push(item);
         this.flush();
@@ -678,11 +716,36 @@ class App {
       },
       onStatus: (s) => this.setConnBadge(s),
       onPresence: (pid, name) => {
+        this.hostSeenAt = Date.now();
         if (this.state.room && pid) markPresent(this.state.room, pid, { name });
         if (this.playersSheetOpen) this.renderPlayersSheet?.();
       },
     });
     return net;
+  }
+
+  /** ¿Hay anfitrión disponible ahora mismo? (conexión abierta y latido reciente) */
+  hostOnline() {
+    if (this.isHost) return true;
+    const conn = this.net?.hostConn;
+    if (!conn?.open) return false;
+    return Date.now() - this.hostSeenAt < 15000;
+  }
+
+  /** Reenvía al anfitrión las acciones jugadas mientras no estaba. */
+  flushPendingSync() {
+    if (!this.pendingSync.length || !this.net) return;
+    const n = this.pendingSync.length;
+    for (const item of this.pendingSync) {
+      try {
+        this.net.publish({ from: item.from, action: item.action });
+      } catch {
+        return; // se reintentará en la próxima conexión
+      }
+    }
+    this.pendingSync = [];
+    this.persist();
+    toast(`${n} ${n === 1 ? 'jugada sincronizada' : 'jugadas sincronizadas'} con el anfitrión`, 'good', 2600);
   }
 
   setConnBadge(status) {
