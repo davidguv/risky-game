@@ -285,98 +285,167 @@ export class Board {
   }
 
   /**
-   * Construye el tablero de un mapa temático: cada territorio ocupa una casilla de una rejilla
-   * propia, con su forma y decoración según el tema. Sin silueta geográfica.
+   * Construye el tablero de un mapa temático usando el MISMO motor de casillas que el mapa del
+   * mundo: continentes de verdad, con costa irregular, mar entre ellos y relieve. Antes se
+   * pintaban rombos sueltos en una cuadrícula y el resultado parecía un archipiélago de fichas.
    */
   buildThematicWorld(m, def) {
+    this.customBounds = null;
     this.terrain.removeChildren().forEach((c) => c.destroy());
     this.marks.removeChildren().forEach((c) => c.destroy());
     this.thematic = m;
-    const n = m.territories.length;
-    // Rejilla temática: 3 casillas de separación (135 px entre centros) para que los rombos
-    // de 40 px no se toquen y se vean los huecos entre territorios.
-    const SEP = 3;
-    const side = m.side;
-    void n;
-    // separación en casillas de rejilla isométrica: 1 casilla = 1 rombo, sin solapes
-    this.territories = m.territories.map((t) => {
-      const gx = (t.cell % side) * SEP;
-      const gy = Math.floor(t.cell / side) * SEP;
-      return {
-        id: t.id,
-        name: t.name,
-        continent: t.continent,
-        cells: [gy * GRID + gx],
-        cx: gx,
-        cy: gy,
-      };
-    });
-    this.adjacent = m.adjacency.map((arr) => new Set(arr));
-    // pintar: mar con brillo espacial o tierra según el tema
+    this.worldData = m;
+    // mapas rápidos: casilla -> territorio, igual que en el mapa del mundo
+    this.regionOfCell = new Int16Array(m.tiles.length).fill(-1);
+    m.territories.forEach((t, r) => t.cells.forEach((c) => (this.regionOfCell[c] = r)));
+    this.territories = m.territories;
+    this.adjacent = m.adjacency ? m.adjacency.map((arr) => (Array.isArray(arr) ? new Set(arr) : arr)) : regionNeighbors(m.territories);
+    // paleta y ambiente según el tema
     const theme = {
-      galaxy: { bg: 0x0b1026, tile: 0x2a3566, side: [0x1a2340, 0x131a33], deco: 0x9fb4ff },
-      middle: { bg: 0x1f3b2c, tile: 0x6fa54a, side: [0x7a5a30, 0x5f4523], deco: 0x2f855a },
-      asturias: { bg: 0x1b3a4b, tile: 0x77b04c, side: [0x8a6134, 0x6b4a26], deco: 0x3aa845 },
-    }[def.id] ?? { bg: 0x1f78b4, tile: 0x95dc5e, side: [0xb7834f, 0x8f6237], deco: 0x2f855a };
+      galaxy: { bg: 0x0b1026, bg2: 0x0a0f1f, pal: PALETTES.snow, deco: 'star' },
+      middle: { bg: 0x1f3b2c, bg2: 0x0f1f18, pal: PALETTES.meadow, deco: 'tree' },
+      asturias: { bg: 0x1b3a4b, bg2: 0x0c1c26, pal: PALETTES.meadow, deco: 'tree' },
+    }[def.id] ?? { bg: 0x1f78b4, bg2: 0x0a1220, pal: PALETTES.meadow, deco: 'tree' };
+    this.host.style.background = `radial-gradient(120% 85% at 38% 8%, #${theme.bg.toString(16).padStart(6, '0')}, #${theme.bg2.toString(16).padStart(6, '0')})`;
 
-    this.host.style.background = `radial-gradient(120% 85% at 38% 8%, #${theme.bg.toString(16).padStart(6, '0')}, #0a1220)`;
+    const rnd = mulberry32((m.seed ?? 1) ^ 0x9e3779b9);
+    const water = new Graphics();
+    const foam = new Graphics();
     const ground = new Graphics();
-    for (const t of this.territories) {
-      const p = toScreen(t.cx, t.cy);
-      // cara lateral
-      ground.poly([p.x - HW, p.y, p.x, p.y + HH, p.x, p.y + HH + TILE_DEPTH, p.x - HW, p.y + TILE_DEPTH]).fill(theme.side[0]);
-      ground.poly([p.x, p.y + HH, p.x + HW, p.y, p.x + HW, p.y + TILE_DEPTH, p.x, p.y + HH + TILE_DEPTH]).fill(theme.side[1]);
-      ground.poly(diamond(p.x, p.y)).fill(theme.tile);
-      // un detalle por territorio
-      if (def.id === 'galaxy') {
-        ground.circle(p.x, p.y - 3, 1.6).fill(0xffffff);
-        ground.circle(p.x + 5, p.y + 2, 1).fill(0x9fb4ff);
-      } else if (def.id === 'middle') {
-        ground.poly([p.x, p.y - 12, p.x - 5, p.y - 1, p.x + 5, p.y - 1]).fill(theme.deco);
-      } else {
-        ground.circle(p.x - 3, p.y - 3, 3.4).fill(theme.deco);
-        ground.circle(p.x + 3, p.y - 2, 2.8).fill(theme.deco);
+    const deco = new Graphics();
+    const isLand = (x, y) => x >= 0 && y >= 0 && x < GRID && y < GRID && m.tiles[y * GRID + x].type !== 'water';
+    const pal = theme.pal || PALETTES.meadow;
+
+    // Solo se pinta el mar cercano a la costa: si se pinta toda la rejilla, el mapa se ve como
+    // un rombo gigante de agua con islas dentro en vez de un mapa.
+    const CERCA = 4;
+    const cercaDeTierra = new Uint8Array(GRID * GRID);
+    {
+      let cola = [];
+      for (let i = 0; i < m.tiles.length; i++) if (m.tiles[i].type !== 'water') { cercaDeTierra[i] = 1; cola.push(i); }
+      for (let paso = 0; paso < CERCA; paso++) {
+        const sig = [];
+        for (const cur of cola) {
+          const x = cur % GRID;
+          const y = Math.floor(cur / GRID);
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
+            const n = ny * GRID + nx;
+            if (cercaDeTierra[n]) continue;
+            cercaDeTierra[n] = 1;
+            sig.push(n);
+          }
+        }
+        cola = sig;
       }
     }
-    this.terrain.addChild(ground);
-    // tintes por dueño
+    const pintarAgua = (x, y) => cercaDeTierra[y * GRID + x] === 1;
+
+    // mar, de arriba abajo para respetar la profundidad isométrica
+    for (let d = 0; d < GRID * 2; d++)
+      for (let x = 0; x < GRID; x++) {
+        const y = d - x;
+        if (y < 0 || y >= GRID) continue;
+        const t = m.tiles[y * GRID + x];
+        if (t.type === 'water' && !pintarAgua(x, y)) continue;
+        const p = toScreen(x, y);
+        if (t.type === 'water') {
+          let shallow = false;
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (isLand(x + dx, y + dy)) shallow = true;
+          const depth = Math.min(1, (m.depthMap?.[y * GRID + x] ?? 0) / 6);
+          drawWaterTile(water, p, pal, shallow, rnd(), depth);
+        }
+      }
+    // tierra
+    for (let d = 0; d < GRID * 2; d++)
+      for (let x = 0; x < GRID; x++) {
+        const y = d - x;
+        if (y < 0 || y >= GRID) continue;
+        const t = m.tiles[y * GRID + x];
+        if (t.type === 'water') continue;
+        const p = toScreen(x, y);
+        drawLandTile(ground, p, pal, t.type, rnd());
+        if (t.type === 'mountain') mountain(deco, p, false);
+        else if (t.type === 'forest') pine(deco, p, 0.9 + rnd() * 0.3, false);
+        else if (rnd() > 0.7) tree(deco, p, 0.8 + rnd() * 0.3, false);
+      }
+    // estrellas en los mapas espaciales
+    if (def.id === 'galaxy') {
+      for (let i = 0; i < 220; i++) {
+        const sx = (rnd() * 2 - 1) * GRID * HW;
+        const sy = (rnd() * 2 - 1) * GRID * HH;
+        deco.circle(sx, sy, rnd() * 1.1 + 0.3).fill({ color: 0xffffff, alpha: 0.25 + rnd() * 0.5 });
+      }
+    }
+    this.terrain.addChild(water, foam, ground, deco);
+    // espuma en las costas
+    for (let d = 0; d < GRID * 2; d++)
+      for (let x = 0; x < GRID; x++) {
+        const y = d - x;
+        if (y < 0 || y >= GRID) continue;
+        if (m.tiles[y * GRID + x].type !== 'water') continue;
+        const sides = [isLand(x, y - 1), isLand(x + 1, y), isLand(x, y + 1), isLand(x - 1, y)];
+        if (sides.some(Boolean)) drawFoam(foam, toScreen(x, y), sides);
+      }
+
+    // tinte por dueño: se pinta la silueta real de cada territorio
     this.tints = this.territories.map((t) => {
       const g = new Graphics();
-      const p = toScreen(t.cx, t.cy);
-      g.poly(diamond(p.x, p.y)).fill(0xffffff);
+      for (const cell of t.cells) {
+        const p = toScreen(cell % GRID, Math.floor(cell / GRID));
+        g.poly(diamond(p.x, p.y)).fill(0xffffff);
+      }
       this.marks.addChild(g);
       return g;
     });
+    this.marks.removeChildren().forEach((c) => this.marks.addChild(c));
+
+    // acabado: sombras, reflejos y grano
+    const bounds = this.landBounds();
+    this.seaBg.removeChildren().forEach((c) => c.destroy());
+    this.shadowLayer.removeChildren().forEach((c) => c.destroy());
+    this.shadowLayer.addChild(buildShadows(m.tiles));
+    this.waterFx.build(m.tiles);
+    const sunPos = toScreen(2, 2);
+    if (this.waterFx.sun) this.waterFx.sun.position.set(sunPos.x, sunPos.y);
+
+    this.selRing = new Graphics();
+    this.marks.addChild(this.selRing);
     this.cursor = new Graphics();
     this.marks.addChild(this.cursor);
     this.targets = new Graphics();
     this.marks.addChild(this.targets);
-    this.selRing = new Graphics();
-    this.marks.addChild(this.selRing);
     this.borders = new Graphics();
     this.marks.addChild(this.borders);
     this.units.removeChildren().forEach((c) => c.destroy());
-    // encuadre propio para mapas temáticos: se mide la caja de los territorios generados
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const t of this.territories) {
-      const p = toScreen(t.cx, t.cy);
-      // el rombo ocupa HW a cada lado y HH arriba/abajo, más el canto
-      minX = Math.min(minX, p.x - HW);
-      maxX = Math.max(maxX, p.x + HW);
-      minY = Math.min(minY, p.y - HH);
-      maxY = Math.max(maxY, p.y + HH + TILE_DEPTH);
-    }
-    // margen para las etiquetas (van encima del territorio)
-    minX -= 10; maxX += 10; minY -= 26; maxY += 6;
-    this.customBounds = { minX, maxX, minY, maxY };
-    this.didFit = false;
-    this.resize();
-    // adyacencia visual = la del generador (una sola verdad)
+
+    // adyacencia visual = la del generador (una sola verdad para reglas y dibujo)
     const pairs = [];
     this.territories.forEach((t, r) => {
-      for (const nn of this.adjacent[r] ?? []) pairs.push([t.id, this.territories[nn].id]);
+      for (const nn of this.adjacent[r] ?? []) pairs.push([t.id, this.territories[nn]?.id].filter(Boolean));
     });
-    syncAdjacency(pairs);
+    syncAdjacency(pairs.filter((p) => p.length === 2));
+
+    // Encuadre: la caja del TERRENO (no la rejilla completa), para que el mapa ocupe la pantalla.
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let y = 0; y < GRID; y++) {
+      for (let x = 0; x < GRID; x++) {
+        if (m.tiles[y * GRID + x].type === 'water') continue;
+        const p = toScreen(x, y);
+        minX = Math.min(minX, p.x - HW);
+        maxX = Math.max(maxX, p.x + HW);
+        minY = Math.min(minY, p.y - HH);
+        maxY = Math.max(maxY, p.y + HH + TILE_DEPTH);
+      }
+    }
+    if (Number.isFinite(minX)) {
+      const margen = 8;
+      this.customBounds = { minX: minX - margen, maxX: maxX + margen, minY: minY - margen - 12, maxY: maxY + margen };
+    }
+    this.didFit = false;
+    this.resize();
   }
 
   /* ------------------------------------------------------------ estado */
@@ -806,15 +875,23 @@ export class Board {
 
     // 2) hueco útil: deja sitio al HUD arriba y a la bandeja abajo
     const padX = 18;
-    const padTop = 84;
-    const padBottom = 116;
+    // Hueco real de la interfaz: arriba el marcador, abajo el panel de acciones y los botones.
+    // Con los mapas temáticos (que ahora llenan la pantalla) un margen corto dejaba territorios
+    // escondidos bajo los botones.
+    const padTop = 96;
+    const padBottom = this.customBounds ? 210 : 116;
     const availW = Math.max(100, w - padX * 2);
     const availH = Math.max(100, h - padTop - padBottom);
 
     // 3) en pantallas verticales el mundo (2:1 apaisado) se gira 90° para llenar el alto.
     //    Se mide la caja girada: ancho = alto original, alto = ancho original.
     // Sin giro: la orientación natural (norte arriba) se lee mejor aunque sobre océano.
-    this.rotated = false;
+    // Los mapas temáticos son anchos y la pantalla del móvil es alta: girarlos 90° los hace
+    // llenar la pantalla en vez de quedar como una franja diminuta en el centro.
+    // Los mapas de casillas son apaisados por construcción (la proyección isométrica da 2:1) y
+    // la pantalla del móvil es alta: en vertical se gira el mundo 90° para llenar el hueco en
+    // vez de dejar el mapa como una franja diminuta en el centro.
+    this.rotated = !!this.customBounds && h > w * 1.1;
     const boxW = this.rotated ? b.h : b.w;
     const boxH = this.rotated ? b.w : b.h;
     const fitZoom = Math.min(availW / Math.max(1, boxW), availH / Math.max(1, boxH));
@@ -824,24 +901,22 @@ export class Board {
     // 4) En vertical se arranca ACERCADO (como Polytopia en móvil): se ve tu territorio con
     //    detalle y se panea; «ver todo» vuelve al encuadre completo cuando quieras.
     const portrait = h > w * 1.1;
+    void portrait;
     // Mapas temáticos: llenar el hueco manteniendo todo visible. El factor 0,98 evita recortes
     // por el grosor de la casilla y deja un margen mínimo.
     const zoomIn = this.customBounds
-      ? fitZoom * 0.98
+      ? fitZoom * (portrait ? 1.0 : 0.98)
       : portrait
         ? Math.min(this.maxZoom, fitZoom * 1.55)
         : fitZoom;
 
     if (!this.didFit) {
       this.cam.zoom = zoomIn;
-      if (false) {
-        // al girar 90°, el centro de la tierra se mueve a (-cy, cx)
-        this.cam.x = w / 2 + b.cy * this.cam.zoom;
-        this.cam.y = padTop + availH / 2 - b.cx * this.cam.zoom;
-      } else {
-        this.cam.x = w / 2 - b.cx * this.cam.zoom;
-        this.cam.y = padTop + availH / 2 - b.cy * this.cam.zoom;
-      }
+      // con giro, el centro de la tierra (cx,cy) pasa a pantalla como (-cy, cx)
+      const cxs = this.rotated ? -b.cy : b.cx;
+      const cys = this.rotated ? b.cx : b.cy;
+      this.cam.x = w / 2 - cxs * this.cam.zoom;
+      this.cam.y = padTop + availH / 2 - cys * this.cam.zoom;
       this.didFit = true;
     }
     this.fitInfo = { fitZoom, box: b, availW, availH };

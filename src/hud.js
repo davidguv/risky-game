@@ -126,6 +126,25 @@ export class Hud {
     this.bottom.style.display = 'none';
   }
 
+  /**
+   * Indicador de red permanente: conectado o no, cuántos participantes hay en línea y por dónde
+   * va la conexión (red local, IP pública o relé).
+   */
+  setNetwork(info) {
+    if (!this.netEl) {
+      this.netEl = h('div', { class: 'net-badge' });
+      this.top.appendChild(this.netEl);
+    }
+    const { online = 0, total = 0, onlinePlayers = 0, routeLabel = null, label = '' } = info;
+    const connected = online > 1 || onlinePlayers > 1;
+    this.netEl.classList.toggle('on', connected);
+    this.netEl.classList.toggle('solo', !!info.solo);
+    const dot = connected || info.solo ? '●' : '○';
+    const people = info.solo ? '1 jugador' : `${Math.max(onlinePlayers, online)}/${total} en línea`;
+    this.netEl.innerHTML = `<b>${dot}</b> ${people}${routeLabel ? ' · ' + routeLabel : ''}`;
+    this.netEl.title = `${label}${routeLabel ? ' · ' + routeLabel : ''}`;
+  }
+
   update(state, meId, hint) {
     const me = state.players.find((p) => p.id === meId);
     const cur = state.players[state.turn];

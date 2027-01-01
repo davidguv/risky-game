@@ -2,7 +2,12 @@
    humano (reinforce, attack, conquer, trade, fortify), así que si el bot puede, el humano
    también. Tres niveles: fácil, normal y difícil. */
 import { applyAction, resolveBattle, neighbors as neighborsOf, ownedTerritories as ownedOf } from './rules.js';
-import { TERRITORY_IDS, TERRITORIES, CONTINENTS, CONTINENT_OF } from './board.js';
+import { mapTerritoryIds, mapTerritories, mapRegions } from './board.js';
+
+// El bot juega en el MAPA ACTIVO, sea el mundo, la galaxia o Asturias. Antes leía las constantes
+// del mapa del mundo y en cualquier otro mapa se rompía (no podía ni empezar el turno).
+const ids = () => mapTerritoryIds();
+const continentOf = (id) => mapTerritories().find((t) => t.id === id)?.continent;
 import { dealInitialState } from './rules.js';
 
 export const BOT_NAMES = ['Otto', 'Bruma', 'Kastor', 'Wanda', 'Boris', 'Lía', 'Vasco', 'Némesis'];
@@ -15,9 +20,11 @@ const pick = (arr) => arr[rand(arr.length)];
 function boardView(state) {
   const owner = {};
   const troops = {};
-  for (const t of TERRITORY_IDS) {
-    owner[t] = state.territories[t].owner;
-    troops[t] = state.territories[t].troops;
+  for (const t of ids()) {
+    const ter = state.territories[t];
+    if (!ter) continue;
+    owner[t] = ter.owner;
+    troops[t] = ter.troops;
   }
   return { owner, troops };
 }
@@ -26,10 +33,11 @@ function boardView(state) {
 function continentGoals(state, me) {
   const { owner } = boardView(state);
   const out = [];
-  for (const c of Object.values(CONTINENTS)) {
-    const ids = TERRITORIES.filter((t) => t.continent === c.id).map((t) => t.id);
-    const mine = ids.filter((t) => owner[t] === me).length;
-    if (mine > 0 && mine < ids.length) out.push({ id: c.id, missing: ids.length - mine, bonus: c.bonus, ids });
+  for (const c of mapRegions()) {
+    const suyos = ids().filter((t) => continentOf(t) === c.id);
+    if (!suyos.length) continue;
+    const mine = suyos.filter((t) => owner[t] === me).length;
+    if (mine > 0 && mine < suyos.length) out.push({ id: c.id, missing: suyos.length - mine, bonus: c.bonus, ids: suyos });
   }
   out.sort((a, b) => a.missing - b.missing || b.bonus - a.bonus);
   return out;
@@ -38,7 +46,7 @@ function continentGoals(state, me) {
 /** Frontera: territorios míos con algún vecino enemigo. */
 function frontLine(state, me) {
   const { owner } = boardView(state);
-  return TERRITORY_IDS.filter((t) => owner[t] === me && neighborsOf(t).some((n) => owner[n] !== me));
+  return ids().filter((t) => owner[t] === me && neighborsOf(t).some((n) => owner[n] !== me));
 }
 
 function uniq(arr) {
@@ -100,7 +108,7 @@ export function planTurn(state0, me, level) {
   let guard = 0;
   while (attacks < maxAttacks && guard++ < 60) {
     // cuarteles: mis territorios con 2+ tropas y algún vecino enemigo
-    const bases = TERRITORY_IDS.filter((t) => owner[t] === me && state.territories[t].troops >= 2 && neighborsOf(t).some((n) => state.territories[n].owner !== me));
+    const bases = ids().filter((t) => owner[t] === me && state.territories[t]?.troops >= 2 && neighborsOf(t).some((n) => state.territories[n]?.owner !== me));
     if (!bases.length) break;
     // prioriza debilidades y continentes que casi tiene
     const goal = continentGoals(state, me)[0];
@@ -108,7 +116,7 @@ export function planTurn(state0, me, level) {
       .map((b) => {
         const targets = neighborsOf(b).filter((n) => state.territories[n].owner !== me);
         const best = targets
-          .map((t) => ({ t, d: state.territories[t].troops, bonus: goal && CONTINENT_OF(t) === goal.id ? 2 : 0 }))
+          .map((t) => ({ t, d: state.territories[t]?.troops ?? 0, bonus: goal && continentOf(t) === goal.id ? 2 : 0 }))
           .sort((a, z) => a.d - a.bonus * 0.9 - (z.d - z.bonus * 0.9))[0];
         const ratio = state.territories[b].troops / (best ? Math.max(1, best.d) : 99);
         const autoWin = best && state.territories[b].troops >= best.d * 3;
@@ -149,12 +157,16 @@ export function planTurn(state0, me, level) {
     attacks += 1;
     if (!conquered && state.territories[base.b].troops < 2) continue;
   }
-  // maniobra final: juntar tropas de retaguardia hacia el frente
-  const spread = uniq(frontLine(state, me));
+  // Maniobra final: reforzar el frente con tropas de RETAGUARDIA (territorios sin enemigos cerca).
+  // Nunca se vacía un territorio recién conquistado ni uno que tenga enemigos al lado: ese vaivén
+  // (conquistar y retirar las tropas en el mismo turno) era lo que dejaba las partidas en bucle.
+  const esFrente = (t) => neighborsOf(t).some((n) => state.territories[n].owner !== me);
+  const spread = uniq(frontLine(state, me)).filter((t) => !esFrente(t));
   if (spread.length) {
-    for (const t of TERRITORY_IDS) {
+    for (const t of ids()) {
       if (state.territories[t].owner !== me || state.territories[t].troops < 2) continue;
-      const near = neighborsOf(t).filter((n) => state.territories[n].owner === me && spread.includes(n) && !neighborsOf(n).every((x) => state.territories[x].owner === me));
+      if (esFrente(t)) continue; // no se mueve desde el frente
+      const near = neighborsOf(t).filter((n) => state.territories[n].owner === me && spread.includes(n));
       if (near.length) {
         const to = near[0];
         const move = state.territories[t].troops - 1;

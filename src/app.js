@@ -26,6 +26,7 @@ import { sfx, initSound, setSound, isSoundOn, unlockAudio } from './sound.js';
 import { saveGame, loadGame, listGames, lastRoom, markPresent, presenceStatus, isOnline, readPresence } from './save.js';
 import { MAPS, MAP_IDS, MAP_NAMES, getMap, DEFAULT_MAP } from './maps.js';
 import { generateThematicMap } from './mapgen-thematic.js';
+import { generateThematicLand } from './mapgen-land.js';
 import { activateMap, resetMap } from './board.js';
 import { h, ico, toast, sheet, dialog, colorOf, dieFace, closeTop, hasOverlay } from './ui.js';
 
@@ -319,9 +320,10 @@ class App {
     this.maybeTutorial();
     // la vista puede venir de la portada: reencuadrar al empezar
     this.board?.refit();
-    // en móvil, arrancar viendo mi territorio con detalle
+    // Al arrancar en el móvil se enfoca mi territorio... salvo en los mapas temáticos, que se
+    // generan para verse enteros: el zoom sobre una casilla los parte y parece que faltan trozos.
     const mine = this.state.players.find((p) => p.id === this.myId);
-    if (mine) {
+    if (mine && !this.board?.customBounds) {
       const first = ownedTerritories(this.state, mine.id)[0];
       if (first) setTimeout(() => this.board.focusTerritory(first), 300);
     }
@@ -411,6 +413,7 @@ class App {
     this.board?.setTargets(this.legalTargets());
     // aviso permanente si estoy jugando en local sin anfitrión
     this.hud.setOffline?.(!this.isHost && !this.solo && !this.hostOnline());
+    this.updateP2PBadge();
     if (this.spectating) this.hud.setSpectator?.(true);
     if (this.lobbyEl) this.renderLobby();
     if (this.state.phase === PHASE.DONE && !this.shownWinner) {
@@ -585,8 +588,14 @@ class App {
     }
     const defFull = { ...def, namesFrom: MAP_NAMES[mapId] ?? [] };
     for (let attempt = 0; attempt < 20; attempt++) {
-      const m = generateThematicMap(defFull, seed + attempt * 13);
+      const m = generateThematicLand(defFull, seed + attempt * 13);
       if (m.error) continue;
+      // nombres del catálogo, repartidos por el mapa
+      const nombres = defFull.namesFrom ?? [];
+      m.territories.forEach((t, i) => {
+        t.name = nombres[i] ?? `Sector ${i + 1}`;
+        t.continentName = def.regions.find((r) => r.id === t.continent)?.name ?? '';
+      });
       const pairs = [];
       m.territories.forEach((t, i) => {
         for (const j of m.adjacency[i]) pairs.push([t.id, m.territories[j].id]);
@@ -741,9 +750,10 @@ class App {
     this.maybeTutorial();
     // la vista puede venir de la portada: reencuadrar al empezar
     this.board?.refit();
-    // en móvil, arrancar viendo mi territorio con detalle
+    // Al arrancar en el móvil se enfoca mi territorio... salvo en los mapas temáticos, que se
+    // generan para verse enteros: el zoom sobre una casilla los parte y parece que faltan trozos.
     const mine = this.state.players.find((p) => p.id === this.myId);
-    if (mine) {
+    if (mine && !this.board?.customBounds) {
       const first = ownedTerritories(this.state, mine.id)[0];
       if (first) setTimeout(() => this.board.focusTerritory(first), 300);
     }
@@ -818,6 +828,37 @@ class App {
     const conn = this.net?.hostConn;
     if (!conn?.open) return false;
     return Date.now() - this.hostSeenAt < 15000;
+  }
+
+  /** Actualiza el indicador de red: conectado sí/no, participantes en línea y ruta. */
+  async updateP2PBadge() {
+    if (this.solo) {
+      this.hud.setNetwork?.({ solo: true, online: 1, total: 1, label: 'Partida local' });
+      return;
+    }
+    const net = this.net;
+    if (!net) {
+      this.hud.setNetwork?.({ online: 0, total: this.state.players.length, label: 'Sin sala' });
+      return;
+    }
+    const presence = presenceStatus(this.state.room, this.state.players, this.myId);
+    const onlinePlayers = presence.filter((p) => p.online).length;
+    const peers = net.peersOnline?.() ?? 0;
+    const online = this.isHost ? 1 + peers : this.hostOnline() ? 2 : 1;
+    let route = this.route;
+    if (!route) {
+      route = await net.detectRoute?.();
+      this.route = route;
+    }
+    const routeLabel = route === 'relay' ? 'Vía relé' : route === 'wan' ? 'IP pública' : route === 'lan' ? 'Red local' : null;
+    this.hud.setNetwork?.({
+      online,
+      total: this.state.players.length,
+      onlinePlayers,
+      route,
+      routeLabel,
+      label: this.isHost ? 'Anfitrión' : this.hostOnline() ? 'Conectado' : 'Sin anfitrión',
+    });
   }
 
   /** Reenvía al anfitrión las acciones jugadas mientras no estaba. */

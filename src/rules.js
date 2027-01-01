@@ -101,6 +101,10 @@ function placeClaim(state, playerId) {
  *  - 'chat'      { playerId, text }
  */
 export function applyAction(state, action) {
+  // con la partida terminada, solo se admite chat: cualquier otra acción es un error explícito
+  if (state.phase === PHASE.DONE && action.type !== 'chat') {
+    return { error: 'La partida ha terminado' };
+  }
   switch (action.type) {
     case 'spectate': {
       // Modo espectador: entra a ver, sin plaza, sin color y sin turno.
@@ -254,6 +258,21 @@ export function applyAction(state, action) {
     case 'endTurn': {
       state.pending = 0;
       state.fortifiedThisTurn = false; // la maniobra se recupera en el turno siguiente
+      // ELIMINACIÓN AUTOMÁTICA: cualquier jugador sin territorios sale de la partida.
+      // Antes dependía de que el cliente lo indicara; si no lo hacía, la partida no terminaba nunca.
+      const sinTierra = new Set(
+        state.players.filter((p) => ownedTerritories(state, p.id).length === 0).map((p) => p.id)
+      );
+      if (action.eliminated) sinTierra.add(action.eliminated);
+      if (sinTierra.size) {
+        let keep = state.turn;
+        state.players = state.players.filter((p, i) => {
+          if (!sinTierra.has(p.id)) return true;
+          if (i <= keep) keep -= 1;
+          return false;
+        });
+        state.turn = Math.max(0, Math.min(keep, state.players.length - 1));
+      }
       const alive = playersAlive(state);
       if (alive.length <= 1) {
         state.phase = PHASE.DONE;
@@ -261,13 +280,6 @@ export function applyAction(state, action) {
         return null;
       }
       // Se avanza por la lista actual; la eliminación se resuelve antes de volver a mirar el índice.
-      if (action.eliminated) {
-        const dead = state.players.findIndex((p) => p.id === action.eliminated);
-        if (dead >= 0) {
-          state.players.splice(dead, 1);
-          if (dead < state.turn) state.turn -= 1;
-        }
-      }
       state.turn = nextAliveIndex(state, state.turn);
       if (state.turn === 0) state.round += 1;
       const nxt = state.players[state.turn];

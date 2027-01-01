@@ -370,6 +370,66 @@ export class Net {
     else if (this.hostConn?.open) this.hostConn.send(msg);
   }
 
+  /**
+   * Detecta por dónde va la conexión, como hace Cauce: 'relay' (TURN), 'wan' (IP pública) o 'lan'.
+   * Se mira el par de candidatos elegido por WebRTC.
+   */
+  async detectRoute(conn = null) {
+    const c = conn ?? this.hostConn ?? [...this.conns.values()][0]?.conn;
+    const pc = c?.peerConnection;
+    if (!pc || typeof pc.getStats !== 'function') return null;
+    try {
+      const stats = await pc.getStats();
+      const byId = new Map();
+      let selectedId = null;
+      stats.forEach((report) => {
+        byId.set(report.id, report);
+        if (report.type === 'transport' && report.selectedCandidatePairId) selectedId = report.selectedCandidatePairId;
+      });
+      let pair = selectedId ? byId.get(selectedId) : null;
+      if (!pair) {
+        let bestWeight = -1;
+        stats.forEach((report) => {
+          if (report.type !== 'candidate-pair') return;
+          if (!(report.selected || (report.nominated && report.state === 'succeeded'))) return;
+          const weight = (report.bytesSent || 0) + (report.bytesReceived || 0);
+          if (weight > bestWeight) {
+            bestWeight = weight;
+            pair = report;
+          }
+        });
+      }
+      if (!pair) return null;
+      const local = byId.get(pair.localCandidateId);
+      const remote = byId.get(pair.remoteCandidateId);
+      const types = [local?.candidateType, remote?.candidateType].filter(Boolean);
+      if (!types.length) return null;
+      if (types.includes('relay')) return 'relay';
+      if (types.includes('srflx')) return 'wan';
+      return 'lan';
+    } catch {
+      return null;
+    }
+  }
+
+  /** Estado de cada conexión: abierta o no, y su ruta. */
+  connectionStates() {
+    const out = [];
+    const add = (conn, uid) => {
+      const pc = conn?.peerConnection;
+      out.push({
+        uid: uid ?? conn?.peer ?? '?',
+        open: !!conn?.open,
+        ice: pc?.iceConnectionState ?? 'sin conexión',
+        connState: pc?.connectionState ?? 'sin conexión',
+        route: conn?._route ?? null,
+      });
+    };
+    if (this.isHost) for (const { conn, uid } of this.conns.values()) add(conn, uid);
+    else if (this.hostConn) add(this.hostConn, 'anfitrión');
+    return out;
+  }
+
   broadcast(msg) {
     for (const { conn } of this.conns.values()) if (conn.open) conn.send(msg);
   }
