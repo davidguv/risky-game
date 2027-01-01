@@ -1,0 +1,32 @@
+import { chromium } from 'playwright-core';
+const URL = 'http://127.0.0.1:8097/?fast=1&test=1';
+const b = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
+const hc = await b.newContext({ viewport: { width: 330, height: 620 } });
+const host = await hc.newPage();
+await host.goto(URL, { waitUntil:'domcontentloaded' }); await host.waitForTimeout(1800);
+await host.fill('#scene-root .card input.input','H'); await host.click('#scene-root .card .btn.primary.big');
+await host.waitForTimeout(6000);
+const code = await host.evaluate(()=>window.__risky.state.room);
+const gc = await b.newContext({ viewport: { width: 330, height: 620 } });
+const g = await gc.newPage();
+g.on('console', m => { const t=m.text(); if(/CAND/.test(t)) console.log(t.slice(0,140)); });
+await g.goto(`${URL}&s=${code}`, { waitUntil:'domcontentloaded' }); await g.waitForTimeout(5000);
+await g.evaluate(() => {
+  const net = window.__risky.net;
+  const orig = net.reconnectToHost.bind(net);
+  net.reconnectToHost = async () => {
+    const target = net.candidateIds?.[net.candidateIdx ?? 0] ?? 'clasico';
+    const r = await orig();
+    if (!r) console.log('CAND probado', target, '→ false');
+    else console.log('CAND probado', target, '→ OK');
+    return r;
+  };
+});
+await host.evaluate(()=>{ try{window.__risky.net.peer.destroy();}catch{} });
+await g.waitForTimeout(1000);
+await g.evaluate(()=>{ try{window.__risky.net?.hostConn?.close();}catch{} });
+const reopened = await host.evaluate(async (room) => { try { await window.__risky.resumeGame(room); for(let i=0;i<30;i++){ if(window.__risky.net?.peer?.open) return true; await new Promise(r=>setTimeout(r,500)); } return 'no open'; } catch(e){ return 'err '+e.message; } }, code);
+console.log('anfitrión reabre:', reopened, '| hostId:', await host.evaluate(()=>window.__risky.net?.hostId));
+await g.waitForTimeout(25000);
+console.log('final invitado:', JSON.stringify(await g.evaluate(()=>({online: window.__risky.hostOnline(), cand: window.__risky.net?.candidateIdx, hostId: window.__risky.net?.hostId}))));
+await b.close();

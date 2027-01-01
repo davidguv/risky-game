@@ -194,10 +194,16 @@ class App {
       const ok = await this.net.reconnectToHost();
       if (ok) {
         this.hostSeenAt = Date.now();
+        // pedir el estado completo al anfitrión y reenviar lo jugado en local
+        try {
+          this.net.hostConn?.send({ t: 'hello', uid: this.net.uid });
+        } catch {
+          /* la conexión se encarga */
+        }
         this.flushPendingSync();
         this.render();
       }
-    }, 10000);
+    }, 8000);
 
     // guardado periódico: la partida nunca se pierde por cerrar el navegador
     setInterval(() => {
@@ -651,13 +657,14 @@ class App {
     if (wasHost) {
       // Si el broker conserva el id (caída brusca), se reintenta antes de degradar a invitado.
       let opened = false;
-      for (let attempt = 0; attempt < 3 && !opened; attempt++) {
+      const waits = [1500, 2500, 4000, 6000, 8000];
+      for (let attempt = 0; attempt < waits.length && !opened; attempt++) {
         try {
           await this.net.host(room);
           opened = true;
         } catch (e) {
           if (e.code === 'taken') {
-            await new Promise((r) => setTimeout(r, 1500 + attempt * 1500));
+            await new Promise((r) => setTimeout(r, waits[attempt]));
             continue;
           }
           break;

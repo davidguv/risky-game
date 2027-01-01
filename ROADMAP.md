@@ -1,17 +1,23 @@
 # Cola de trabajo
 
 **Regla de cada tanda**: implementar 2-3 cosas, pasar la batería (vitest, sim, stress,
-full-check, P2P) y desplegar UNA vez. Nada a medias en producción.
+full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
 
 ## Hecho
-- Jugar sin anfitrión (acción local en cola + aviso + reintento cada 10 s)
-- Estadísticas al final, P2P con 3 jugadores, niebla opcional, tutorial, refuerzos caminando
-- Balance de territorios, tropas sobre tierra, colores únicos, presencia, persistencia por sala
-- Sonido sintetizado, asalto continuo, soldados con figura, bots que cierran partidas
+- Modo espectador (sin plaza, sin acciones, con aviso)
+- Arreglo del bucle de ataque: reencuadre al empezar, parada por cambio de dueño, tope 9 s
+- Jugar sin anfitrión: acción local en cola + aviso + reintento cada 8 s
+- Estadísticas finales, P2P 3 jugadores, niebla, tutorial, refuerzos caminando, sonido
+- Balance de territorios, colores únicos, presencia, persistencia, tropas sobre tierra
 
-## Pendiente (en orden)
-- [ ] **Resincronización completa al volver el anfitrión**: el canal PeerJS no siempre se
-      reabre; hoy las jugadas quedan en cola y se envían cuando vuelve la conexión.
-      Siguiente intento: crear un peer nuevo con id distinto y reconectar con reintentos largos.
-- [ ] **Modo espectador**: entrar a ver sin ocupar plaza.
-- [ ] Reabrir sala conservando el rol de anfitrión al recargar (hoy reintenta 3 veces).
+## Límite conocido (documentado, no es deuda olvidada)
+- **Reabrir la sala con el mismo código tras una caída del anfitrión**: el broker PeerJS retiene
+  el id durante un tiempo y responde `unavailable-id`. Probado: esperas de 1,5–8 s, id con sufijo,
+  sondeo de sufijos por minuto. Ninguna es fiable porque el sufijo depende del reloj de cada
+  cliente. Las jugadas quedan en cola y se envían cuando el canal vuelve.
+  Vía correcta si se quiere cerrar: PeerServer propio (o un servidor de salas mínimo) que libere
+  el id al desconectar, en vez de depender del servicio público.
+
+## Pendiente
+- [ ] PeerServer propio para salas fiables (o sala con id aleatorio por sesión en vez del código).
+- [ ] Reabrir sala conservando el rol de anfitrión al recargar (funciona si el id está libre).
