@@ -23,7 +23,10 @@ export function init({ size = 96, ancho = TILE_W, alto = TILE_H } = {}) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
+  // Exposición y relleno subidos: los modelos de catálogo venían mucho más oscuros que el
+  // terreno pastel (árboles r48 g64 b23 frente a hierba r143 g179 b135). Medido con
+  // assets-check: el sprite debe acercarse al terreno, no ser el doble de oscuro.
+  renderer.toneMappingExposure = 1.45;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   document.body.appendChild(renderer.domElement);
 
@@ -42,7 +45,7 @@ export function init({ size = 96, ancho = TILE_W, alto = TILE_H } = {}) {
   camera.lookAt(0, 0, 0);
 
   // luz: sol cálido + relleno frío del cielo (el mismo esquema que el tablero dibujado)
-  const sol = new THREE.DirectionalLight(0xfff2d9, 2.4);
+  const sol = new THREE.DirectionalLight(0xfff6e6, 2.1); // sol algo más suave y cálido
   sol.position.set(4, 8, 3);
   sol.castShadow = true;
   sol.shadow.mapSize.set(512, 512);
@@ -52,7 +55,7 @@ export function init({ size = 96, ancho = TILE_W, alto = TILE_H } = {}) {
   sol.shadow.camera.bottom = -4;
   sol.shadow.bias = -0.0015;
   scene.add(sol);
-  scene.add(new THREE.HemisphereLight(0xcfe6ff, 0x4a5a3a, 1.5));
+  scene.add(new THREE.HemisphereLight(0xe8f2ff, 0x6a7a52, 2.1)); // relleno más alto y menos verde
   const relleno = new THREE.DirectionalLight(0xbfd4ff, 0.7);
   relleno.position.set(-5, 3, -4);
   scene.add(relleno);

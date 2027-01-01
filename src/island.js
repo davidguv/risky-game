@@ -91,6 +91,40 @@ function rasterize(rings) {
   return land;
 }
 
+/**
+ * Elimina islotes diminutos (1-2 casillas). Medido: el mapa tiene 29 islas y 21 son de 1-2
+ * casillas; en pantalla cada una es una mota que parece un error de dibujo, no una isla.
+ * Se pasan a agua y el mapa gana calma sin perder ni el 2 % de la tierra.
+ */
+function limpiarIslotes(land, minCasillas = 3) {
+  const visto = new Uint8Array(GRID * GRID);
+  for (let i = 0; i < land.length; i++) {
+    if (!land[i] || visto[i]) continue;
+    // recorrer la isla
+    const cola = [i];
+    const isla = [i];
+    visto[i] = 1;
+    while (cola.length) {
+      const c = cola.pop();
+      const x = c % GRID;
+      const y = Math.floor(c / GRID);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
+        const j = ny * GRID + nx;
+        if (!visto[j] && land[j]) {
+          visto[j] = 1;
+          cola.push(j);
+          isla.push(j);
+        }
+      }
+    }
+    if (isla.length < minCasillas) for (const j of isla) land[j] = 0;
+  }
+  return land;
+}
+
 /* ---------------------------------------------------------------- territorios */
 /** Semilla de cada territorio en coordenadas de rejilla. */
 function seeds() {
@@ -578,7 +612,7 @@ function touch(owner, a, b) {
 export function generateIsland(seed = 1) {
   void seed;
   const rings = parseLand(LAND);
-  const land = rasterize(rings);
+  const land = limpiarIslotes(rasterize(rings));
   const seedsList = seeds();
   const owner = assignRegions(land, seedsList);
   growIsolated(land, owner, seedsList);

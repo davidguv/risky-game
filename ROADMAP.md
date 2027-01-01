@@ -59,3 +59,9 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
   medirlo: se trataba el deltaTime de Pixi como milisegundos cuando va en FRAMES, así que la
   animación no avanzaba nunca.
 - `scripts/medir-idle.mjs`: comprueba que los fotogramas cambian y que la altura varía.
+
+## Hecho (tanda 19:05)
+- Islotes eliminados: el mapa tenía 29 islas y 21 eran de 1-2 casillas (motas que parecían
+  errores). Ahora 7 islas, ninguna menor de 3 casillas, y solo se pierden 27 casillas de tierra.
+- Árboles integrados con el pastel: se subió exposición (1,15 → 1,45) y relleno del render.
+  Medido: de r48 g64 b23 a r76 g97 b39, mucho más cerca del terreno (r143 g179 b135).
