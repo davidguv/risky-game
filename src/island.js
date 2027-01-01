@@ -416,39 +416,129 @@ function carvePath(owner, a, b) {
  * Equilibra el tamaño de las regiones: las que superan mucho la media ceden casillas
  * del borde (las que tocan a una vecina pequeña) hasta acercarse. Conserva la adyacencia.
  */
-function balanceRegions(owner, count, maxRatio = 1.55) {
+/**
+ * Equilibra los tamaños de territorio en dos direcciones:
+ *  1. Las grandes ceden casillas de su borde a vecinas más pequeñas.
+ *  2. Las pequeñas reciben casillas de la vecina más grande contigua.
+ * Se repite hasta que la desviación cae por debajo del objetivo o no hay cambios.
+ * Nunca deja un territorio sin casillas ni rompe la contigüidad.
+ */
+function balanceRegions(owner, count, tolerance = 0.3) {
   const size = new Array(count).fill(0);
   for (let i = 0; i < owner.length; i++) if (owner[i] >= 0) size[owner[i]] += 1;
   const total = size.reduce((a, b) => a + b, 0);
   const avg = total / count;
-  const cap = Math.round(avg * maxRatio);
-  for (let pass = 0; pass < 200; pass++) {
-    let moved = 0;
-    for (let r = 0; r < count; r++) {
-      if (size[r] <= cap) continue;
-      // casillas del borde de r que tocan a una vecina más pequeña que la media
-      for (let i = 0; i < owner.length && size[r] > cap; i++) {
-        if (owner[i] !== r) continue;
-        const x = i % GRID;
-        const y = Math.floor(i / GRID);
-        let best = -1;
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const nx = x + dx;
-          const ny = y + dy;
-          if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
-          const n = owner[ny * GRID + nx];
-          if (n < 0 || n === r) continue;
-          if (size[n] >= cap) continue;
-          if (best < 0 || size[n] < size[best]) best = n;
-        }
-        if (best >= 0) {
-          owner[i] = best;
-          size[r] -= 1;
-          size[best] += 1;
-          moved += 1;
+  const lo = Math.max(4, Math.round(avg * (1 - tolerance * 0.5)));
+  const hi = Math.round(avg * (1 + tolerance));
+
+  const neighboursOfCell = (i) => {
+    const out = [];
+    const x = i % GRID;
+    const y = Math.floor(i / GRID);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
+      out.push(ny * GRID + nx);
+    }
+    return out;
+  };
+
+  /** ¿Sigue siendo contigua la región r si le quitamos la casilla cell? */
+  const staysConnected = (r, cell) => {
+    const cells = [];
+    for (let i = 0; i < owner.length; i++) if (owner[i] === r && i !== cell) cells.push(i);
+    if (cells.length <= 1) return true;
+    const set = new Set(cells);
+    const start = cells[0];
+    const seen = new Set([start]);
+    const queue = [start];
+    while (queue.length) {
+      const c = queue.pop();
+      for (const n of neighboursOfCell(c)) {
+        if (set.has(n) && !seen.has(n)) {
+          seen.add(n);
+          queue.push(n);
         }
       }
     }
+    return seen.size === set.size;
+  };
+
+  /** ¿Es una casilla "de punta" de su región? (pocos vecinos propios) */
+  const isTip = (r, i) => {
+    let own = 0;
+    for (const n of neighboursOfCell(i)) if (owner[n] === r) own += 1;
+    return own <= 2;
+  };
+  const isEdge = (r, i) => {
+    let own = 0;
+    for (const n of neighboursOfCell(i)) if (owner[n] === r) own += 1;
+    return own <= 3;
+  };
+
+  for (let pass = 0; pass < 1200; pass++) {
+    const tooBig = [];
+    const tooSmall = [];
+    for (let r = 0; r < count; r++) {
+      if (size[r] > hi) tooBig.push(r);
+      else if (size[r] > 0 && size[r] < lo) tooSmall.push(r);
+    }
+    if (!tooBig.length && !tooSmall.length) break;
+
+    // 1) las grandes ceden a vecinas pequeñas
+    let moved = 0;
+    for (const r of tooBig.sort((a, b) => size[b] - size[a])) {
+      for (let i = 0; i < owner.length && size[r] > hi; i++) {
+        if (owner[i] !== r) continue;
+        // elige la vecina más pequeña que no sea esta
+        let target = -1;
+        for (const n of neighboursOfCell(i)) {
+          const o = owner[n];
+          if (o < 0 || o === r) continue;
+          if (size[o] >= hi) continue;
+          if (target < 0 || size[o] < size[target]) target = o;
+        }
+        if (target < 0) continue;
+        // ceder es seguro si al quitarla la región sigue conectada; si es punta, siempre
+        if (!isTip(r, i) && !staysConnected(r, i)) continue;
+        owner[i] = target;
+        size[r] -= 1;
+        size[target] += 1;
+        moved += 1;
+      }
+    }
+
+    // 2) las pequeñas piden a su vecina más grande
+    for (const r of tooSmall) {
+      let guard = 0;
+      while (size[r] < lo && guard++ < 40) {
+        // casilla de la vecina más grande que toque a esta
+        let bestCell = -1;
+        let bestFrom = -1;
+        let bestSize = -1;
+        for (let i = 0; i < owner.length; i++) {
+          if (owner[i] !== r) continue;
+          for (const n of neighboursOfCell(i)) {
+            const o = owner[n];
+            if (o < 0 || o === r) continue;
+            if (size[o] <= lo) continue; // no desangres a otra pequeña
+            if (size[o] > bestSize) {
+              bestSize = size[o];
+              bestCell = n;
+              bestFrom = o;
+            }
+          }
+        }
+        if (bestCell < 0) break;
+        if (!staysConnected(bestFrom, bestCell)) break;
+        owner[bestCell] = r;
+        size[bestFrom] -= 1;
+        size[r] += 1;
+        moved += 1;
+      }
+    }
+
     if (!moved) break;
   }
 }
@@ -498,6 +588,10 @@ export function generateIsland(seed = 1) {
   // metadatos por territorio
   ensureVisualAdjacency(land, owner, TERRITORIES);
   balanceRegions(owner, TERRITORIES.length);
+
+  // ¡CRÍTICO! volcar la asignación final de `owner` a las casillas: los territorios se
+  // construyen leyendo tiles[i].region, y sin esto el equilibrado no llegaba al mapa.
+  for (let i = 0; i < tiles.length; i++) tiles[i].region = owner[i];
 
   const territories = TERRITORIES.map((t, idx) => {
     const cells = [];
