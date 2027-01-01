@@ -281,9 +281,9 @@ export function newState(roomCode) {
  * con 1 tropa y reparte las tropas de inicio clásicas (20/25/30/35/40 según jugadores) en ronda.
  * Devuelve los datos que viaja dentro de la acción 'start'.
  */
-export function dealInitialState(state, seed) {
+export function dealInitialState(state, seed, order0 = null) {
   const rnd = mulberry32(seed);
-  const order = shuffle([...state.players.map((p) => p.id)], rnd);
+  const order = order0 ? [...order0] : shuffle([...state.players.map((p) => p.id)], rnd);
   const pool = shuffle([...TERRITORY_IDS], rnd);
   const owner = {};
   pool.forEach((t, i) => {

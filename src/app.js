@@ -21,9 +21,26 @@ import {
 } from './rules.js';
 import { CONTINENTS, CONTINENT_TERRITORIES, neighbors, territoryName, TERRITORY_IDS } from './board.js';
 import { FAVICON, icon } from './icons.js';
-import { h, ico, toast, sheet, dialog, colorOf, dieFace } from './ui.js';
+import { h, ico, toast, sheet, dialog, colorOf, dieFace, closeTop, hasOverlay } from './ui.js';
 
 document.getElementById('favicon').href = FAVICON;
+
+// Cerrar cualquier ventana: ✕ fijo arriba a la derecha y Escape. Siempre hay salida.
+function installCloseButton() {
+  const btn = document.createElement('button');
+  btn.id = 'global-close';
+  btn.setAttribute('aria-label', 'Cerrar ventana');
+  btn.textContent = '✕';
+  btn.style.cssText =
+    'position:fixed;top:calc(8px + env(safe-area-inset-top));right:10px;width:44px;height:44px;border-radius:50%;border:0;background:rgba(14,26,42,.85);color:#fff;font-size:20px;font-weight:800;display:none;place-items:center;z-index:9999;cursor:pointer;box-shadow:0 4px 12px #0005';
+  btn.onclick = () => closeTop();
+  document.body.appendChild(btn);
+  const sync = () => (btn.style.display = hasOverlay() ? 'grid' : 'none');
+  new MutationObserver(sync).observe(document.getElementById('scene-root'), { childList: true });
+  window.addEventListener('keydown', (e) => e.key === 'Escape' && closeTop());
+  sync();
+}
+installCloseButton();
 // gancho de depuración: resuelve cuando PeerJS está disponible
 window.PeerJsReady = import('./net.js').then((m) => m.loadPeerJS()).catch(() => null);
 
@@ -65,14 +82,19 @@ class App {
     this.botTick = null;
   }
 
+  /** Id del jugador humano: siempre el de este navegador, también en las partidas en solitario. */
+  get myId() {
+    return UID;
+  }
+
   get me() {
-    return this.state.players.find((p) => p.id === UID) ?? null;
+    return this.state.players.find((p) => p.id === this.myId) ?? null;
   }
   get isHost() {
     return !!this.net?.isHost;
   }
   get myTurn() {
-    return this.state.players[this.state.turn]?.id === UID;
+    return this.state.players[this.state.turn]?.id === this.myId;
   }
 
   async boot() {
@@ -103,9 +125,9 @@ class App {
     // el tablero dibuja por región: le pasamos su id de territorio
     const terraces = this.board.territories;
     terraces.forEach((t, r) => (t.id = TERRITORY_IDS[r]));
-    this.board.onTerritoryTap = (r) => this.tapTerritory(TERRITORY_IDS[r]);
+    this.board.onTerritoryTap = (id) => this.tapTerritory(id);
     this.board.onBackgroundTap = () => this.clearSelection();
-    this.board.setState(this.state, UID);
+    this.board.setState(this.state, this.myId);
 
     if (code) this.joinRoom(code);
     else this.openHome();
@@ -128,15 +150,18 @@ class App {
 
   /** Publica una acción como mía. El anfitrión la añade a su log; el invitado la manda al anfitrión. */
   act(action) {
+    if (this.solo && !this.myTurn && action.type !== 'chat' && action.type !== 'start') {
+      return toast('Espera tu turno', '', 1400);
+    }
     if (this.solo) {
       // partida en solitario: el mismo log y el mismo reducer, sin red
-      this.log.push(wrap(UID, action));
+      this.log.push(wrap(this.myId, action));
       this.flush();
       this.planBots();
       return;
     }
     if (!this.isHost && !this.net?.hostConn?.open) return toast('Sin conexión con el anfitrión', 'bad');
-    const ok = this.net.publish(wrap(UID, action));
+    const ok = this.net.publish(wrap(this.myId, action));
     if (!ok) return;
     if (this.isHost) {
       // al entrar al log se dispara onAction y flush() la aplica
@@ -156,6 +181,8 @@ class App {
   startSolo(botCount = 2, level = 'normal') {
     this.clearHome();
     this.clearLobby();
+    this.clearHome();
+    this.clearLobby();
     this.solo = { bots: [], level };
     this.state = newState('solo' + randomCode(3));
     this.state.id = 0;
@@ -168,10 +195,13 @@ class App {
       this.solo.bots.push({ id: 'bot' + i, name: names[i % names.length], level });
       this.state.players.push({ id: 'bot' + i, name: names[i % names.length], color: colors[i % colors.length], avatar: AVATARS[(i + 2) % AVATARS.length], hand: [] });
     }
-    this.state.players.unshift({ id: me.id, name: me.name, color: me.color, avatar: me.avatar, hand: [] });
-    this.act({ type: 'start', ...dealInitialState(this.state, Math.floor(Math.random() * 2 ** 31)) });
+    this.state.players.unshift({ id: UID, name: me.name, color: me.color, avatar: me.avatar, hand: [] });
+    // el humano abre siempre la partida en solitario: nada de mirar jugar al bot antes de tocar
+    const order = this.state.players.map((p) => p.id);
+    this.act({ type: 'start', ...dealInitialState(this.state, Math.floor(Math.random() * 2 ** 31), order) });
     this.onStarted();
     this.hud.showGame();
+    this.lastTurn = null;
     this.render();
     toast(`Partida en solitario contra ${botCount} ${botCount === 1 ? 'rival' : 'rivales'} (${BOT_LEVELS[level]})`, 'good', 3200);
   }
@@ -225,12 +255,15 @@ class App {
   /* ------------------------------------------------------------ render */
   render() {
     this.isSolo = !!this.solo;
-    this.board?.setState(this.state, UID);
+    this.board?.setState(this.state, this.myId);
     // en solitario no hay menú de red: el botón de jugadores sigue, pero sin estado de conexión
     if (this.solo) this.hud.setStatus?.(null);
     this.board && (this.board.selector = this.selected);
+    this.board?.setTargets(this.legalTargets());
     this.board?.paintTerritories();
-    this.hud.update(this.state, UID, this.hintText());
+    this.hud.update(this.state, this.myId, this.hintText());
+    this.board?.setCursor(this.selected);
+    this.board?.setTargets(this.legalTargets());
     if (this.lobbyEl) this.renderLobby();
     if (this.state.phase === PHASE.DONE && !this.shownWinner) {
       this.shownWinner = true;
@@ -271,9 +304,29 @@ class App {
     this.render();
   }
 
+  /** Territorios sobre los que puedo actuar ahora mismo con lo seleccionado. */
+  legalTargets() {
+    const s = this.state;
+    if (!this.selected || !this.myTurn) return [];
+    if (this.mode === 'move') {
+      return neighbors(this.selected).filter((n) => s.territories[n].owner === this.myId);
+    }
+    return neighbors(this.selected).filter((n) => s.territories[n].owner && s.territories[n].owner !== this.myId && s.territories[this.selected].troops > 1);
+  }
+
+  /** Objetivos legales de un territorio concreto (para UI y pruebas). */
+  legalTargetsFor(id) {
+    const s = this.state;
+    if (!s.territories?.[id] || s.territories[id].owner !== this.myId) return [];
+    return neighbors(id).filter((n) => s.territories[n].owner && s.territories[n].owner !== this.myId);
+  }
+
   clearSelection() {
     this.selected = null;
-    if (this.board) this.board.selector = null;
+    if (this.board) {
+      this.board.selector = null;
+      this.board.setCursor(null);
+    }
     this.render();
   }
 
@@ -397,6 +450,11 @@ class App {
   clearHome() {
     this.homeEl?.remove();
     this.homeEl = null;
+  }
+
+  clearLobby() {
+    this.lobbyEl?.remove();
+    this.lobbyEl = null;
   }
 
   clearLobby() {
@@ -589,7 +647,7 @@ class App {
     const s = this.state;
     for (const p of s.players) {
       const c = colorOf(COLORS, p.color);
-      const isMe = p.id === UID;
+      const isMe = p.id === this.myId;
       this.lobbyPlayers.append(
         h(
           'div',
@@ -619,11 +677,16 @@ class App {
   /* ------------------------------------------------------------ interacción con el mapa */
   tapTerritory(id) {
     const s = this.state;
+    if (!s.territories?.[id]) return;
+    if (hasOverlay()) {
+      closeTop();
+      return;
+    }
     if (s.phase === PHASE.LOBBY) return;
     if (s.phase === PHASE.DONE) return this.inspect(id);
     const t = s.territories[id];
     if (!this.myTurn) return this.inspect(id);
-    const me = UID;
+    const me = this.myId;
 
     // 1) si hay tropas pendientes, tocar un territorio propio las coloca
     if (s.pending > 0 && !this.selected && t.owner === me && this.mode !== 'move') {
@@ -652,6 +715,7 @@ class App {
     if (this.selected) {
       if (id === this.selected) return this.clearSelection();
       if (t.owner !== me && neighbors(this.selected).includes(id)) return this.openAttack(this.selected, id);
+      if (t.owner !== me) return toast(`${territoryName(id)} no es vecino de ${territoryName(this.selected)}`, 'bad', 1800);
       if (t.owner === me && t.troops > 1) {
         this.selected = id;
         this.render();
@@ -674,7 +738,8 @@ class App {
 
   inspect(id) {
     const s = this.state;
-    const t = s.territories[id];
+    const t = s.territories?.[id];
+    if (!t) return;
     const cont = CONTINENTS[terContinent(id)];
     const owner = s.players.find((p) => p.id === t.owner);
     const c = owner ? colorOf(COLORS, owner.color) : null;
@@ -745,10 +810,11 @@ class App {
     if (!this.myTurn) return;
     if (s.pending > 0) return toast(`Te quedan ${s.pending} tropas por colocar`, 'bad');
     let eliminated = null;
-    for (const p of s.players) if (p.id !== UID && ownedTerritories(s, p.id).length === 0) eliminated = p.id;
+    for (const p of s.players) if (p.id !== this.myId && ownedTerritories(s, p.id).length === 0) eliminated = p.id;
     this.selected = null;
     this.mode = 'attack';
     this.act({ type: 'endTurn', eliminated });
+    if (this.solo) this.planBots();
     if (eliminated) {
       const p = s.players.find((x) => x.id === eliminated);
       toast(`${p?.name ?? 'Un rival'} ha caído`, 'good', 3200);
@@ -787,7 +853,7 @@ class App {
         list.append(
           h(
             'div',
-            { class: 'pline' + (s.players[s.turn]?.id === p.id ? ' turn' : '') + (p.id === UID ? ' me' : '') },
+            { class: 'pline' + (s.players[s.turn]?.id === p.id ? ' turn' : '') + (p.id === this.myId ? ' me' : '') },
             h('span', { class: 'dot', style: `background:${c.fill}` }),
             h('div', { style: 'flex:1' }, h('div', { class: 'nm' }, `${p.avatar ?? ''} ${p.name}`), h('div', { class: 'bonus-row small muted' }, h('span', {}, `${ter} territorios · ${p.hand.length} cartas`), ...held.map((x) => h('span', { class: 'chip held' }, CONTINENTS[x].name)))),
           ),
@@ -863,7 +929,7 @@ class App {
     const doSend = () => {
       const text = input.value.trim();
       if (!text) return;
-      this.act({ type: 'chat', playerId: UID, text, id: randomId(8) });
+      this.act({ type: 'chat', playerId: this.myId, text, id: randomId(8) });
       input.value = '';
       setTimeout(paint, 80);
     };
@@ -899,7 +965,7 @@ class App {
         { class: 'winner' },
         h('div', { class: 'big-flag', style: `background:${c.fill}` }),
         h('h1', { style: 'font-size:28px;margin:6px 0 2px' }, `${w.name} conquista el mundo`),
-        h('p', { class: 'muted' }, w.id === UID ? 'Nadie puede moverte ficha. Bien jugado.' : '¿Revancha?'),
+        h('p', { class: 'muted' }, w.id === this.myId ? 'Nadie puede moverte ficha. Bien jugado.' : '¿Revancha?'),
         h('button', { class: 'btn primary big', style: 'width:100%;margin-top:10px', onclick: () => location.reload() }, 'Nueva partida'),
       ),
     ]);

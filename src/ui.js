@@ -40,6 +40,16 @@ export function toast(text, kind = '', ms = 2600) {
   }, ms);
 }
 
+/** Cierra la hoja/modal de arriba (si la hay). */
+export function closeTop() {
+  const all = [...document.querySelectorAll('#scene-root > .sheet-scrim, #scene-root > .scene')];
+  const top = all[all.length - 1];
+  if (top) top.remove();
+  return !!top;
+}
+
+export const hasOverlay = () => !!document.querySelector('#scene-root > .sheet-scrim, #scene-root > .scene');
+
 /** Hoja inferior modal. Devuelve { el, close }. */
 export function sheet(title, body, { onClose } = {}) {
   const close = () => {
@@ -47,7 +57,11 @@ export function sheet(title, body, { onClose } = {}) {
     onClose?.();
   };
   const content = h('div', { class: 'sheet' });
-  if (title) content.append(h('div', { class: 'dlg-head' }, h('div', { class: 'dlg-title' }, title)));
+  if (title) {
+    const closeBtn = h('button', { class: 'btn icon', 'aria-label': 'Cerrar', style: 'margin-left:auto;flex:none;background:#edf2f7' }, '✕');
+    closeBtn.onclick = close;
+    content.append(h('div', { class: 'dlg-head' }, h('div', { class: 'dlg-title' }, title), closeBtn));
+  }
   for (const c of [].concat(body)) if (c) content.append(c);
   const host = h('div', { class: 'sheet-scrim', onclick: (e) => e.target === host && close() }, content);
   (document.getElementById('scene-root') ?? document.getElementById('app')).appendChild(host);

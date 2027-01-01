@@ -97,6 +97,12 @@ export class Board {
     this.host.appendChild(this.app.canvas);
     this.app.canvas.style.touchAction = 'none';
     this.world = new Container();
+    // Los toques se resuelven a mano sobre el canvas: sin árbol interactivo de Pixi, que en
+    // algunas versiones intercepta los clics y deja el mapa sin responder.
+    this.world.eventMode = 'none';
+    this.world.interactiveChildren = false;
+    this.app.stage.eventMode = 'none';
+    this.app.stage.interactiveChildren = false;
     this.app.stage.addChild(this.world);
     this.terrain = new Container();
     this.marks = new Container();
@@ -185,6 +191,10 @@ export class Board {
     // selección
     this.selRing = new Graphics();
     this.marks.addChild(this.selRing);
+    this.cursor = new Graphics();
+    this.marks.addChild(this.cursor);
+    this.targets = new Graphics();
+    this.marks.addChild(this.targets);
     this.units.removeChildren().forEach((c) => c.destroy());
   }
 
@@ -196,6 +206,39 @@ export class Board {
 
   regionOf(territoryId) {
     return this.territories.findIndex((t) => t.id === territoryId);
+  }
+
+  /** Marco de selección. Acepta id de territorio o, si es número, índice de zona. */
+  setCursor(id) {
+    if (!this.cursor) return;
+    this.cursor.clear();
+    if (id === null || id === undefined) return;
+    let r = this.territories.findIndex((t) => t.id === id);
+    if (r < 0 && typeof id === 'number' && this.territories[id]) r = id;
+    if (r < 0) return;
+    const cells = this.territories[r].cells;
+    for (const cell of cells) {
+      const p = toScreen(cell % GRID, Math.floor(cell / GRID));
+      this.cursor.poly(diamond(p.x, p.y)).stroke({ width: 3, color: 0xffe066, alpha: 0.95 });
+    }
+    if (window.__riskyDebugCursor) {
+      console.log('[cursor]', r, 'cells', cells.length, 'geom', this.cursor.geometry?.graphicsData?.length, 'visible', this.cursor.visible, 'alpha', this.cursor.alpha, 'parent', !!this.cursor.parent);
+    }
+  }
+
+  /** Resalta los territorios atacables (los que el grafo del Risk considera vecinos). */
+  setTargets(ids = []) {
+    if (!this.targets) return;
+    this.targets.clear();
+    for (const id of ids) {
+      const r = this.territories.findIndex((t) => t.id === id);
+      if (r < 0) continue;
+      for (const cell of this.territories[r].cells) {
+        const p = toScreen(cell % GRID, Math.floor(cell / GRID));
+        this.targets.poly(diamond(p.x, p.y)).fill({ color: 0xff4d4d, alpha: 0.5 });
+        this.targets.poly(diamond(p.x, p.y)).stroke({ width: 2.5, color: 0xff2d2d, alpha: 0.95 });
+      }
+    }
   }
 
   setState(state, myId) {
@@ -220,16 +263,8 @@ export class Board {
       g.alpha = st?.owner ? 0.62 : 0.0;
       g.tint = oc ? oc.fill : 0x8fb34a;
     });
-    // selección: marco rombo sobre la zona
-    this.selRing.clear();
-    if (this.selector !== null && this.selector !== undefined) {
-      const t = this.territories[this.selector];
-      for (const cell of t.cells) {
-        const p = toScreen(cell % GRID, Math.floor(cell / GRID));
-        this.selRing.poly(diamond(p.x, p.y)).stroke({ width: 4, color: 0xffffff, alpha: 0.9 });
-      }
-    }
     this.paintLabels();
+    this.setCursor(this.selector);
   }
 
   paintLabels() {
@@ -358,8 +393,8 @@ export class Board {
 
   tap(p) {
     const r = this.regionAt(p.x, p.y);
-    if (r !== null) this.onTerritoryTap?.(r);
-    else this.onBackgroundTap?.();
+    if (r === null) return this.onBackgroundTap?.();
+    this.onTerritoryTap?.(this.territories[r]?.id ?? r);
   }
 
   zoomAt(z, sx, sy) {
