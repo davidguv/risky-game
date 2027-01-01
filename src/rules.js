@@ -15,14 +15,18 @@ export const PHASE = {
 
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 6;
+// Paleta de facciones desaturada (docs/IDENTIDAD-VISUAL.md). Los tonos vivos competian entre si
+// y con el terreno; estos son acentos con peso, no neones.
+// Facciones PASTEL (skill risky-art-direction). Distinguibles en miniatura pero sin chillar:
+// el terreno manda y las facciones son acentos con peso, no neones.
 export const COLORS = [
-  { id: 'carmesi', name: 'Carmesí', fill: '#e0443f', light: '#ff8a7e', dark: '#8d1f1c', ring: '#ffd0cb' },
-  { id: 'cobalto', name: 'Cobalto', fill: '#3570d6', light: '#78a6ff', dark: '#1b3f83', ring: '#cfe0ff' },
-  // el antiguo verde se confundía con el bosque: ahora es un verde azulado profundo
-  { id: 'verde', name: 'Jade', fill: '#0f9d8f', light: '#4fd8c8', dark: '#085f57', ring: '#b8f2ea' },
-  { id: 'ambar', name: 'Ámbar', fill: '#dc9a20', light: '#ffd47a', dark: '#8a5c05', ring: '#ffeec4' },
-  { id: 'violeta', name: 'Violeta', fill: '#9157d4', light: '#c9a4ff', dark: '#542a85', ring: '#ead9ff' },
-  { id: 'turquesa', name: 'Turquesa', fill: '#1f9e9e', light: '#6fe0dd', dark: '#0d5c5c', ring: '#c9f7f4' },
+  { id: 'carmesi', name: 'Carmesí', fill: '#c07a72', light: '#dda49c', dark: '#8a4f48', ring: '#e8c4bf' },
+  { id: 'cobalto', name: 'Cobalto', fill: '#6f8fae', light: '#a0bcd4', dark: '#4a677f', ring: '#c3d6e5' },
+  // el verde puro se confundia con el bosque: jade (verde azulado) y desaturado
+  { id: 'verde', name: 'Jade', fill: '#6ea89a', light: '#9ccabd', dark: '#487a6e', ring: '#bcdcd4' },
+  { id: 'ambar', name: 'Ámbar', fill: '#c9a663', light: '#e0c692', dark: '#937640', ring: '#e8d9b8' },
+  { id: 'violeta', name: 'Violeta', fill: '#9585ab', light: '#bfb3d0', dark: '#665a7a', ring: '#d6cee2' },
+  { id: 'turquesa', name: 'Turquesa', fill: '#6fa8ab', light: '#9fc9cb', dark: '#4a7679', ring: '#bcd9da' },
 ];
 
 const emoji = ['🦞', '🐙', '🦊', '🐻', '🦉', '🐸'];

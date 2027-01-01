@@ -15,13 +15,17 @@ const HW = TILE_W / 2;
 const HH = TILE_H / 2;
 
 /* Paletas de Chesstopia (meadow primero): colores planos y saturados, luz desde la izquierda. */
+// Paleta desaturada (docs/IDENTIDAD-VISUAL.md): el terreno manda y las facciones son acentos.
+// Los valores anteriores eran fluorescentes y el mapa parecia un juguete de plastico.
+// Paleta PASTEL (skill risky-art-direction): Polytopia jugable + Monument Valley sereno.
+// Nada puro ni fluorescente: todo lleva un punto de gris o de tierra.
 const PALETTES = {
-  meadow: { grass: 0x95dc5e, forest: 0x7cc64e, mountain: 0xa7d36c, side: [0xb7834f, 0x8f6237], shallow: 0x6fd6f5, deep: 0x2f92d6 },
-  desert: { grass: 0xf2d58e, forest: 0xe9c87c, mountain: 0xe8c27e, side: [0xd9a86a, 0xb98548], shallow: 0x7fdcef, deep: 0x2f92d6 },
-  jungle: { grass: 0x6bcb4b, forest: 0x55b53d, mountain: 0x7fbf55, side: [0xa0703f, 0x7d522b], shallow: 0x62d3d8, deep: 0x2a8ccf },
-  stone: { grass: 0xb4cc86, forest: 0x9fbb70, mountain: 0xbdc6a2, side: [0x9c8f80, 0x7b6f62], shallow: 0x74cfe8, deep: 0x2d88c9 },
-  isles: { grass: 0x8fe39a, forest: 0x77d488, mountain: 0xa6da8a, side: [0xead8a8, 0xcfb780], shallow: 0x5fe0e6, deep: 0x2697d8 },
-  snow: { grass: 0xeef5fa, forest: 0xe1ecf4, mountain: 0xe8f0f6, side: [0xb9cfe0, 0x93b2cb], shallow: 0xa9e3f5, deep: 0x3a8fcc },
+  meadow: { grass: 0xa8c9a0, forest: 0x8fb387, mountain: 0xbccfa8, side: [0x9c8467, 0x7d6a52], shallow: 0xa8d4dd, deep: 0x40697e },
+  desert: { grass: 0xe3cfa8, forest: 0xd4bd92, mountain: 0xdcc7a0, side: [0xbda07a, 0x9a8160], shallow: 0xb2dbe2, deep: 0x456d82 },
+  jungle: { grass: 0x8fb98a, forest: 0x7aa676, mountain: 0xa0c095, side: [0x8f7a5e, 0x6f5e47], shallow: 0xa4d2d6, deep: 0x3d6579 },
+  stone:  { grass: 0xbfc9ab, forest: 0xaab896, mountain: 0xc8cdb8, side: [0x9d9483, 0x7d766a], shallow: 0xa9d3dc, deep: 0x40687c },
+  isles:  { grass: 0xa2cdad, forest: 0x8dbd9a, mountain: 0xb4cfa5, side: [0xcbbd9c, 0xa89a7d], shallow: 0x9fd7dd, deep: 0x3f6b80 },
+  snow:   { grass: 0xe8eff4, forest: 0xdce7ee, mountain: 0xe3ebf1, side: [0xb9cddc, 0x96aec0], shallow: 0xbcdde8, deep: 0x4a7288 },
 };
 
 function shade(color, f) {
@@ -69,11 +73,20 @@ function drawLandTile(g, p, pal, type, variant) {
  * salto de color entre rombos que producía el efecto de "cuadros".
  */
 function drawWaterTile(g, p, pal, shallow, variant, depth = 0) {
-  const base = shallow ? pal.shallow : pal.deep;
-  // profundidad 0 (orilla) → 1 (mar abierto); transición suave, sin saltos por casilla
+  // TRES profundidades (docs/IDENTIDAD-VISUAL.md): orilla, mar y océano. Antes eran dos y el
+  // agua quedaba como una lamina plana. El escalon se hace por profundidad, no por casilla, para
+  // que el mar se oscurezca de forma continua al alejarse de la costa.
   const d = Math.max(0, Math.min(1, depth));
-  const f = shallow ? 1.02 - d * 0.12 : 1.06 - d * 0.18;
-  g.poly(diamond(p.x, p.y + 8)).fill(shade(base, f + variant * 0.015));
+  const ORILLA = 0xa8d4dd; // espuma lavada
+  const MAR = 0x6fa8bd;    // azul grisaceo
+  const OCEANO = 0x40697e; // mar abierto
+  let color;
+  if (shallow && d < 0.18) color = ORILLA;
+  else if (d < 0.5) color = MAR;
+  else color = OCEANO;
+  // variación muy leve por casilla: rompe la planitud sin parecer ruido
+  const f = 1 + (variant - 0.5) * 0.035;
+  g.poly(diamond(p.x, p.y + 8)).fill(shade(color, f));
 }
 
 function drawFoam(g, p, sides) {
@@ -204,7 +217,7 @@ export class Board {
     const isLand = (x, y) => x >= 0 && y >= 0 && x < GRID && y < GRID && w.tiles[y * GRID + x].type !== 'water';
     // Solo se pinta el mar pegado a la costa. Pintar la rejilla entera dejaba un rombo de agua
     // gigante que se comía la pantalla y hacía que el mundo pareciera una isla suelta.
-    const cerca = marCercano(w.tiles, 4);
+    const cerca = marCercano(w.tiles, 8); // mas mar dibujado: menos lamina plana de fondo
     // agua primero, de arriba abajo (orden de profundidad)
     for (let d = 0; d < GRID * 2; d++)
       for (let x = 0; x < GRID; x++) {

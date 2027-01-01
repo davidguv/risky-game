@@ -88,26 +88,6 @@ function rasterize(rings) {
       land[gy * GRID + gx] = inPolygon(rings, wx, wy) ? 1 : 0;
     }
   }
-  // Engorde de costas: el mapamundi real deja el 70 % del mar, y en una partida eso significa
-  // media pantalla de azul vacio. Se crece la tierra unas casillas hacia el mar SIN deformar la
-  // geografia (la forma se mantiene, solo se engorda), hasta acercarse al 55 % de tierra.
-  const MARGEN = 2; // casillas de engorde
-  for (let vuelta = 0; vuelta < MARGEN; vuelta++) {
-    const copia = land.slice();
-    for (let gy = 1; gy < GRID - 1; gy++) {
-      for (let gx = 1; gx < GRID - 1; gx++) {
-        const i = gy * GRID + gx;
-        if (copia[i]) continue;
-        // una casilla de mar que toque tierra por 2 lados pasa a tierra
-        let toca = 0;
-        if (copia[i - 1]) toca += 1;
-        if (copia[i + 1]) toca += 1;
-        if (copia[i - GRID]) toca += 1;
-        if (copia[i + GRID]) toca += 1;
-        if (toca >= 2) land[i] = 1;
-      }
-    }
-  }
   return land;
 }
 

@@ -36,10 +36,11 @@ body {
 #map-root {
   position: absolute;
   inset: 0;
-  /* Mar de fondo con profundidad: degradado radial cálido arriba y frío al borde.
-     Va en CSS (no en el canvas) para que no se vean los bordes del sprite. */
+  /* Mar de fondo con profundidad. Los valores son los MISMOS de las tres profundidades del agua
+     (docs/IDENTIDAD-VISUAL.md): antes este degradado era azul brillante y no tenia nada que ver
+     con el mar del tablero, asi que se veia una banda clara despegada del mapa. */
   background:
-    radial-gradient(120% 85% at 38% 8%, #7fd6f2 0%, #4fb2e0 34%, #3287c9 62%, #1c5a92 100%);
+    radial-gradient(120% 85% at 38% 8%, #5b8ba1 0%, #4d7c93 32%, #40697e 62%, #35576a 100%);
 }
 #map-root canvas {
   display: block;
