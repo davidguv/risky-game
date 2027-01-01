@@ -140,6 +140,7 @@ export class Board {
 
   /** Genera una isla nueva y pinta el terreno estático (una sola vez). */
   buildWorld(seed) {
+    this.customBounds = null;
     this.terrain.removeChildren().forEach((c) => c.destroy());
     this.marks.removeChildren().forEach((c) => c.destroy());
     const w = generateIsland(seed, 42);
@@ -265,6 +266,10 @@ export class Board {
 
   /** Caja de la tierra en coordenadas del mundo (para colocar grano y mar). */
   landBounds() {
+    if (this.customBounds) {
+      const b = this.customBounds;
+      return { ...b, cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, w: b.maxX - b.minX, h: b.maxY - b.minY };
+    }
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const t of this.territories) {
       for (const cell of t.cells) {
@@ -279,6 +284,94 @@ export class Board {
     return { minX, maxX, minY, maxY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, w: maxX - minX, h: maxY - minY };
   }
 
+  /**
+   * Construye el tablero de un mapa temático: cada territorio ocupa una casilla de una rejilla
+   * propia, con su forma y decoración según el tema. Sin silueta geográfica.
+   */
+  buildThematicWorld(m, def) {
+    this.terrain.removeChildren().forEach((c) => c.destroy());
+    this.marks.removeChildren().forEach((c) => c.destroy());
+    this.thematic = m;
+    const n = m.territories.length;
+    // disposición: usar la rejilla del generador en pantalla isométrica
+    const side = m.side;
+    this.territories = m.territories.map((t) => {
+      const gx = (t.cell % side) * 2;
+      const gy = Math.floor(t.cell / side) * 2;
+      return {
+        id: t.id,
+        name: t.name,
+        continent: t.continent,
+        cells: [gy * GRID + gx],
+        cx: gx,
+        cy: gy,
+      };
+    });
+    this.adjacent = m.adjacency.map((arr) => new Set(arr));
+    // pintar: mar con brillo espacial o tierra según el tema
+    const theme = {
+      galaxy: { bg: 0x0b1026, tile: 0x2a3566, side: [0x1a2340, 0x131a33], deco: 0x9fb4ff },
+      middle: { bg: 0x1f3b2c, tile: 0x6fa54a, side: [0x7a5a30, 0x5f4523], deco: 0x2f855a },
+      asturias: { bg: 0x1b3a4b, tile: 0x77b04c, side: [0x8a6134, 0x6b4a26], deco: 0x3aa845 },
+    }[def.id] ?? { bg: 0x1f78b4, tile: 0x95dc5e, side: [0xb7834f, 0x8f6237], deco: 0x2f855a };
+
+    this.host.style.background = `radial-gradient(120% 85% at 38% 8%, #${theme.bg.toString(16).padStart(6, '0')}, #0a1220)`;
+    const ground = new Graphics();
+    for (const t of this.territories) {
+      const p = toScreen(t.cx, t.cy);
+      // cara lateral
+      ground.poly([p.x - HW, p.y, p.x, p.y + HH, p.x, p.y + HH + TILE_DEPTH, p.x - HW, p.y + TILE_DEPTH]).fill(theme.side[0]);
+      ground.poly([p.x, p.y + HH, p.x + HW, p.y, p.x + HW, p.y + TILE_DEPTH, p.x, p.y + HH + TILE_DEPTH]).fill(theme.side[1]);
+      ground.poly(diamond(p.x, p.y)).fill(theme.tile);
+      // un detalle por territorio
+      if (def.id === 'galaxy') {
+        ground.circle(p.x, p.y - 3, 1.6).fill(0xffffff);
+        ground.circle(p.x + 5, p.y + 2, 1).fill(0x9fb4ff);
+      } else if (def.id === 'middle') {
+        ground.poly([p.x, p.y - 12, p.x - 5, p.y - 1, p.x + 5, p.y - 1]).fill(theme.deco);
+      } else {
+        ground.circle(p.x - 3, p.y - 3, 3.4).fill(theme.deco);
+        ground.circle(p.x + 3, p.y - 2, 2.8).fill(theme.deco);
+      }
+    }
+    this.terrain.addChild(ground);
+    // tintes por dueño
+    this.tints = this.territories.map((t) => {
+      const g = new Graphics();
+      const p = toScreen(t.cx, t.cy);
+      g.poly(diamond(p.x, p.y)).fill(0xffffff);
+      this.marks.addChild(g);
+      return g;
+    });
+    this.cursor = new Graphics();
+    this.marks.addChild(this.cursor);
+    this.targets = new Graphics();
+    this.marks.addChild(this.targets);
+    this.selRing = new Graphics();
+    this.marks.addChild(this.selRing);
+    this.borders = new Graphics();
+    this.marks.addChild(this.borders);
+    this.units.removeChildren().forEach((c) => c.destroy());
+    // encuadre propio para mapas temáticos: se mide la caja de los territorios generados
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const t of this.territories) {
+      const p = toScreen(t.cx, t.cy);
+      minX = Math.min(minX, p.x - HW);
+      maxX = Math.max(maxX, p.x + HW);
+      minY = Math.min(minY, p.y - HH);
+      maxY = Math.max(maxY, p.y + HH + TILE_DEPTH);
+    }
+    this.customBounds = { minX, maxX, minY, maxY };
+    this.didFit = false;
+    this.resize();
+    // adyacencia visual = la del generador (una sola verdad)
+    const pairs = [];
+    this.territories.forEach((t, r) => {
+      for (const nn of this.adjacent[r] ?? []) pairs.push([t.id, this.territories[nn].id]);
+    });
+    syncAdjacency(pairs);
+  }
+
   /* ------------------------------------------------------------ estado */
   centerOf(r) {
     const t = this.territories[r];
@@ -291,7 +384,7 @@ export class Board {
 
   /** Marco de selección. Acepta id de territorio o, si es número, índice de zona. */
   setCursor(id) {
-    if (!this.cursor) return;
+    if (!this.cursor || this.cursor.destroyed) return;
     this.cursor.clear();
     if (id === null || id === undefined) return;
     let r = this.territories.findIndex((t) => t.id === id);
@@ -309,7 +402,7 @@ export class Board {
 
   /** Resalta los territorios atacables (los que el grafo del Risk considera vecinos). */
   setTargets(ids = []) {
-    if (!this.targets) return;
+    if (!this.targets || this.targets.destroyed) return;
     this.targets.clear();
     for (const id of ids) {
       const r = this.territories.findIndex((t) => t.id === id);
@@ -358,11 +451,22 @@ export class Board {
   }
 
   /** Bordes de cada zona para que ningún territorio se confunda con el terreno. */
+  /** Garantiza que una capa de `marks` existe y está añadida (tras reconstruir el mapa). */
+  ensureLayer(name) {
+    if (!this[name] || this[name].destroyed || !this[name].parent) {
+      this[name] = new Graphics();
+      this.marks.addChild(this[name]);
+    }
+    return this[name];
+  }
+
   paintBorders() {
+    if (!this.regionOfCell || !this.state) return;
     if (!this.borders) {
       this.borders = new Graphics();
       this.marks.addChild(this.borders);
     }
+    this.ensureLayer('borders');
     this.borders.clear();
     if (!this.state) return;
     this.territories.forEach((t, r) => {
@@ -713,7 +817,8 @@ export class Board {
     // 4) En vertical se arranca ACERCADO (como Polytopia en móvil): se ve tu territorio con
     //    detalle y se panea; «ver todo» vuelve al encuadre completo cuando quieras.
     const portrait = h > w * 1.1;
-    const zoomIn = portrait ? Math.min(this.maxZoom, fitZoom * 1.55) : fitZoom;
+    // en mapas temáticos se encuadra completo (son más pequeños y se leen bien enteros)
+    const zoomIn = this.customBounds ? fitZoom : portrait ? Math.min(this.maxZoom, fitZoom * 1.55) : fitZoom;
 
     if (!this.didFit) {
       this.cam.zoom = zoomIn;

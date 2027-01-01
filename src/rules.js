@@ -1,9 +1,9 @@
 /* Reglas del Risk clásico, en forma de reducer determinista.
    Todos los clientes aplican la misma lista de acciones y llegan al mismo estado.
    El azar (dados, cartas) lo resuelve el anfitrión y viaja dentro de la acción. */
-import { CONTINENTS, CONTINENT_TERRITORIES, TERRITORY_IDS, neighbors, CONTINENT_OF } from './board.js';
+import { mapRegions, mapRegionTerritories, mapTerritoryIds, neighbors, mapRegionOf, mapTerritoryById } from './board.js';
 
-export { neighbors, CONTINENT_OF };
+export { neighbors, mapRegionOf as CONTINENT_OF };
 
 export const PHASE = {
   LOBBY: 'lobby',
@@ -32,7 +32,7 @@ export const cardValue = (card) => (card === 'comodin' ? 0 : card.infantry === u
 
 /* ---------------------------------------------------------------- recuentos */
 export function ownedTerritories(state, playerId) {
-  return TERRITORY_IDS.filter((t) => state.territories[t].owner === playerId);
+  return mapTerritoryIds().filter((t) => state.territories[t]?.owner === playerId);
 }
 
 export function troopCount(state, playerId) {
@@ -41,8 +41,8 @@ export function troopCount(state, playerId) {
 
 export function continentsHeld(state, playerId) {
   const held = [];
-  for (const c of Object.keys(CONTINENTS)) {
-    if (CONTINENT_TERRITORIES[c].every((t) => state.territories[t].owner === playerId)) held.push(c);
+  for (const c of mapRegions()) {
+    if (mapRegionTerritories(c.id).every((t) => state.territories[t]?.owner === playerId)) held.push(c.id);
   }
   return held;
 }
@@ -51,7 +51,7 @@ export function continentsHeld(state, playerId) {
 export function reinforcementsFor(state, playerId) {
   const ter = ownedTerritories(state, playerId).length;
   const base = Math.max(3, Math.floor(ter / 3));
-  const bonus = continentsHeld(state, playerId).reduce((n, c) => n + CONTINENTS[c].bonus, 0);
+  const bonus = continentsHeld(state, playerId).reduce((n, c) => n + (mapRegions().find((r) => r.id === c)?.bonus ?? 0), 0);
   return base + bonus;
 }
 
@@ -142,7 +142,7 @@ export function applyAction(state, action) {
       if (state.players.length < MIN_PLAYERS) return { error: 'Faltan jugadores' };
       const order = action.order.filter((id) => state.players.some((p) => p.id === id));
       state.players = order.map((id) => state.players.find((p) => p.id === id));
-      for (const t of TERRITORY_IDS) state.territories[t] = { owner: null, troops: 0 };
+      for (const t of mapTerritoryIds()) state.territories[t] = { owner: null, troops: 0 };
       for (const [t, n] of Object.entries(action.troops)) {
         state.territories[t] = { owner: action.owner[t], troops: n };
       }
@@ -305,7 +305,7 @@ export function connectedMine(state, from, to) {
 
 export function newState(roomCode, settings = {}) {
   const territories = {};
-  for (const t of TERRITORY_IDS) territories[t] = { owner: null, troops: 0 };
+  for (const t of mapTerritoryIds()) territories[t] = { owner: null, troops: 0 };
   return {
     room: roomCode,
     settings: { fog: false, ...settings },
@@ -332,7 +332,7 @@ export function newState(roomCode, settings = {}) {
 export function dealInitialState(state, seed, order0 = null) {
   const rnd = mulberry32(seed);
   const order = order0 ? [...order0] : shuffle([...state.players.map((p) => p.id)], rnd);
-  const pool = shuffle([...TERRITORY_IDS], rnd);
+  const pool = shuffle([...mapTerritoryIds()], rnd);
   const owner = {};
   pool.forEach((t, i) => {
     owner[t] = order[i % order.length];
@@ -342,13 +342,13 @@ export function dealInitialState(state, seed, order0 = null) {
   // se usan 21 tropas por jugador (42/2) para que el reparto sea exacto y justo.
   const startTroops = { 2: 21, 3: 35, 4: 30, 5: 25, 6: 20 }[order.length] ?? 20;
   const troops = {};
-  for (const t of TERRITORY_IDS) troops[t] = 1;
-  let left = startTroops * order.length - TERRITORY_IDS.length;
+  for (const t of mapTerritoryIds()) troops[t] = 1;
+  let left = startTroops * order.length - mapTerritoryIds().length;
   left = Math.max(0, left);
   const perPlayer = Math.floor(left / order.length);
   left -= perPlayer * order.length;
   for (const pid of order) {
-    const mine = TERRITORY_IDS.filter((t) => owner[t] === pid);
+    const mine = mapTerritoryIds().filter((t) => owner[t] === pid);
     let n = perPlayer;
     while (n > 0) {
       for (const t of mine) {
@@ -360,13 +360,13 @@ export function dealInitialState(state, seed, order0 = null) {
   }
   for (let i = 0; i < left; i++) {
     const pid = order[i % order.length];
-    const mine = TERRITORY_IDS.filter((t) => owner[t] === pid);
+    const mine = mapTerritoryIds().filter((t) => owner[t] === pid);
     troops[mine[Math.floor(i / order.length) % mine.length]] += 1;
   }
   // Manos iniciales: 5 cartas clásicas de reparto (dominio de territorios) → aquí 3 cartas
   const hands = {};
   for (const pid of order) {
-    const mine = shuffle(TERRITORY_IDS.filter((t) => owner[t] === pid), rnd);
+    const mine = shuffle(mapTerritoryIds().filter((t) => owner[t] === pid), rnd);
     hands[pid] = mine.slice(0, 3).map((t) => ({ id: t }));
   }
   return { order, owner, troops, hands, turn: 0 };

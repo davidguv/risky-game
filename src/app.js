@@ -24,6 +24,9 @@ import { FAVICON, icon } from './icons.js';
 import { installTestApi, TEST_MODE } from './testapi.js';
 import { sfx, initSound, setSound, isSoundOn, unlockAudio } from './sound.js';
 import { saveGame, loadGame, listGames, lastRoom, markPresent, presenceStatus, isOnline, readPresence } from './save.js';
+import { MAPS, MAP_IDS, MAP_NAMES, getMap, DEFAULT_MAP } from './maps.js';
+import { generateThematicMap } from './mapgen-thematic.js';
+import { activateMap, resetMap } from './board.js';
 import { h, ico, toast, sheet, dialog, colorOf, dieFace, closeTop, hasOverlay } from './ui.js';
 
 document.getElementById('favicon').href = FAVICON;
@@ -287,6 +290,8 @@ class App {
 
   /* ------------------------------------------------------------ modo en solitario */
   startSolo(botCount = 2, level = 'normal', settings = {}) {
+    // aplicar el mapa elegido antes de repartir
+    if (settings.mapId) this.applyMap(settings.mapId, Math.floor(Math.random() * 9999));
     this.clearHome();
     this.clearLobby();
     this.clearHome();
@@ -569,11 +574,43 @@ class App {
     setTimeout(() => nameInput.focus(), 150);
   }
 
+  /** Activa un mapa temático y regenera el tablero con sus territorios. */
+  applyMap(mapId, seed = 1) {
+    const def = getMap(mapId);
+    if (!def.generated) {
+      resetMap();
+      this.board?.buildWorld(seed);
+      this.render();
+      return true;
+    }
+    const defFull = { ...def, namesFrom: MAP_NAMES[mapId] ?? [] };
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const m = generateThematicMap(defFull, seed + attempt * 13);
+      if (m.error) continue;
+      const pairs = [];
+      m.territories.forEach((t, i) => {
+        for (const j of m.adjacency[i]) pairs.push([t.id, m.territories[j].id]);
+      });
+      activateMap({
+        id: mapId,
+        regions: def.regions,
+        territories: m.territories.map((t) => ({ id: t.id, name: t.name, continent: t.continent })),
+        adjacency: pairs,
+      });
+      this.board?.buildThematicWorld(m, def);
+      this.render();
+      return true;
+    }
+    toast('No se pudo generar ese mapa', 'bad');
+    return false;
+  }
+
   /** Configuración de la partida en solitario: rivales y nivel. */
   openSoloSetup() {
     let bots = 2;
     let level = 'normal';
     let fog = false;
+    let mapId = DEFAULT_MAP;
     const botRow = h('div', { style: 'display:flex;gap:8px;justify-content:center;margin:6px 0 14px' });
     const lvlRow = h('div', { style: 'display:flex;gap:8px;justify-content:center;margin:6px 0 14px' });
     const paint = () => {
@@ -591,6 +628,20 @@ class App {
       }
     };
     paint();
+    const mapRow = h('div', { style: 'display:flex;gap:6px;justify-content:center;margin:6px 0 4px;flex-wrap:wrap' });
+    const paintMaps = () => {
+      mapRow.innerHTML = '';
+      for (const id of MAP_IDS) {
+        const m = MAPS[id];
+        const b = h('button', { class: 'btn' + (mapId === id ? '' : ' ghost'), style: mapId === id ? 'background:#e6fffa;box-shadow:0 3px 0 #38b2ac;font-size:14px' : 'font-size:14px' }, `${m.emoji} ${m.name}`);
+        b.onclick = () => {
+          mapId = id;
+          paintMaps();
+        };
+        mapRow.append(b);
+      }
+    };
+    paintMaps();
     const fogRow = h('div', { style: 'display:flex;gap:8px;justify-content:center;margin:6px 0 4px' });
     const paintFog = () => {
       fogRow.innerHTML = '';
@@ -611,7 +662,9 @@ class App {
       botRow,
       h('div', { class: 'dlg-sub' }, 'NIVEL'),
       lvlRow,
-      h('div', { class: 'dlg-sub' }, 'MAPA'),
+      h('div', { class: 'dlg-sub' }, 'MUNDO'),
+      mapRow,
+      h('div', { class: 'dlg-sub' }, 'VISIBILIDAD'),
       fogRow,
       h('div', { class: 'note' }, 'Nada sale de tu teléfono: no hay red ni sala. El mundo se reparte en tu propio navegador.'),
       h('div', { style: 'height:10px' }),
@@ -620,7 +673,7 @@ class App {
     go.onclick = () => {
       sh.close();
       this.clearHome();
-      this.startSolo(bots, level, { fog });
+      this.startSolo(bots, level, { fog, mapId });
     };
   }
 

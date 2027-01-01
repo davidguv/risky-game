@@ -114,7 +114,10 @@ for (const [a, b] of EDGES) {
 
 /** Sustituye la adyacencia por la del mundo dibujado (pares de ids de territorio). */
 export function syncAdjacency(pairs) {
-  for (const id of TERRITORY_IDS) ADJ.set(id, []);
+  // limpia solo lo que corresponde al mapa activo (o todo si es el mundo)
+  ADJ.clear();
+  const ids = typeof active !== 'undefined' && active?.ids?.length ? active.ids : TERRITORY_IDS;
+  for (const id of ids) ADJ.set(id, []);
   const seen = new Set();
   for (const [a, b] of pairs) {
     if (!ADJ.has(a) || !ADJ.has(b) || a === b) continue;
@@ -145,3 +148,47 @@ export const territoryName = (id) => TER_BY_ID.get(id)?.name ?? id;
 
 /** Países del reparto inicial ("claiming"): 42 tarjetas más dos comodines. */
 export const CLAIM_DECK = [...TERRITORY_IDS, ...TERRITORY_IDS, 'comodin', 'comodin'];
+
+/* ---------------------------------------------------------------- mapas intercambiables */
+/** Estado del mapa activo. El mundo real es el de por defecto. */
+const active = {
+  id: 'world',
+  regions: new Map(Object.entries(CONTINENTS)), // id → { id, name, bonus }
+  territories: TERRITORIES.map((t) => ({ ...t })),
+  ids: TERRITORY_IDS.slice(),
+  regionsOf: new Map(Object.entries(CONTINENT_TERRITORIES).map(([k, v]) => [k, v.slice()])),
+};
+
+export const activeMapId = () => active.id;
+export const mapRegions = () => [...active.regions.values()];
+export const mapTerritories = () => active.territories;
+export const mapTerritoryIds = () => active.ids;
+export const mapTerritoryById = (id) => active.territories.find((t) => t.id === id) ?? null;
+export const mapRegionOf = (id) => active.territories.find((t) => t.id === id)?.continent ?? null;
+export const mapRegionTerritories = (regionId) => active.regionsOf.get(regionId) ?? [];
+export const allRegionIds = () => [...active.regions.keys()];
+
+/**
+ * Activa un mapa. `definition` = { id, regions:[{id,name,bonus}], territories:[{id,name,continent}],
+ * adjacency: [[a,b],...] }.
+ */
+export function activateMap(definition) {
+  active.id = definition.id;
+  active.regions = new Map(definition.regions.map((r) => [r.id, { ...r }]));
+  active.territories = definition.territories.map((t) => ({ ...t }));
+  active.ids = definition.territories.map((t) => t.id);
+  active.regionsOf = new Map(definition.regions.map((r) => [r.id, []]));
+  for (const t of active.territories) active.regionsOf.get(t.continent)?.push(t.id);
+  syncAdjacency(definition.adjacency);
+  return active.id;
+}
+
+/** Vuelve al mapa del mundo real. */
+export function resetMap() {
+  activateMap({
+    id: 'world',
+    regions: Object.values(CONTINENTS),
+    territories: TERRITORIES,
+    adjacency: EDGES.map(([a, b]) => [a, b]),
+  });
+}
