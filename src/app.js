@@ -1134,7 +1134,13 @@ class App {
    * sin tropas o pulsar «Retirarse». Nada de preguntar en cada ronda: el juego no se detiene.
    */
   openAttack(from, to) {
+    // cerrojo estricto: ni dos asaltos a la vez ni uno sobre otro ya terminado
     if (this.attacking) return;
+    if (this.state.territories[to]?.owner === this.myId) {
+      this.selected = null;
+      this.render();
+      return;
+    }
     this.attacking = true;
     this.retreat = false;
     let curFrom = this.state.territories[from].troops;
@@ -1178,11 +1184,13 @@ class App {
         this.act({ type: 'attack', from, to, dice: [r.lostDef, r.lostAtk] });
         this.render();
 
-        // ¿conquistado? se comprueba contra el estado, no contra lo que creíamos
-        if (this.state.territories[to].owner === this.myId) {
+        // ¿conquistado? se comprueba contra el estado, y se CORTA de inmediato:
+        // marcar `conquered` y salir evita que la siguiente vuelta vuelva a tirar dados.
+        if (this.state.territories[to]?.owner === this.myId) {
+          conquered = true;
+          this.retreat = true; // cualquier otra vuelta pendiente también para
           sfx.conquer();
           this.board.celebrateConquest(to, this.myId);
-          conquered = true;
           break;
         }
         sfx.clash();
@@ -1191,10 +1199,11 @@ class App {
 
       this.hud.clearChoice();
       this.hud.setHint('');
-      if (conquered || this.state.territories[to].owner === this.myId) {
+      if (conquered || this.state.territories[to]?.owner === this.myId) {
         this.selected = null;
         this.render();
-        this.chooseSpoils(from, to);
+        // sólo ofrecer ocupar si de verdad puedo mover tropas
+        if ((this.state.territories[from]?.troops ?? 0) > 1) this.chooseSpoils(from, to);
       } else {
         toast(`${rounds} asaltos · −${lostDef} rivales · −${lostAtk} tuyas`, 'good', 2600);
       }
