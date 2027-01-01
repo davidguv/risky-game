@@ -1,0 +1,125 @@
+/* Tablero clásico de Risk: 42 territorios, 6 continentes y sus adyacencias (grafo del mapa de mesa). */
+
+export const CONTINENTS = {
+  NA: { id: 'NA', name: 'Norteamérica', bonus: 5 },
+  SA: { id: 'SA', name: 'Sudamérica', bonus: 2 },
+  EU: { id: 'EU', name: 'Europa', bonus: 5 },
+  AF: { id: 'AF', name: 'África', bonus: 3 },
+  AS: { id: 'AS', name: 'Asia', bonus: 7 },
+  OC: { id: 'OC', name: 'Oceanía', bonus: 2 },
+};
+
+export const TERRITORIES = [
+  // Norteamérica
+  { id: 'alaska', name: 'Alaska', continent: 'NA' },
+  { id: 'territorios-del-noroeste', name: 'T. del Noroeste', continent: 'NA' },
+  { id: 'groenlandia', name: 'Groenlandia', continent: 'NA' },
+  { id: 'alberta', name: 'Alberta', continent: 'NA' },
+  { id: 'ontario', name: 'Ontario', continent: 'NA' },
+  { id: 'quebec', name: 'Quebec', continent: 'NA' },
+  { id: 'estados-unidos-occidentales', name: 'EE. UU. Oeste', continent: 'NA' },
+  { id: 'estados-unidos-orientales', name: 'EE. UU. Este', continent: 'NA' },
+  { id: 'america-central', name: 'América Central', continent: 'NA' },
+  // Sudamérica
+  { id: 'venezuela', name: 'Venezuela', continent: 'SA' },
+  { id: 'peru', name: 'Perú', continent: 'SA' },
+  { id: 'brasil', name: 'Brasil', continent: 'SA' },
+  { id: 'argentina', name: 'Argentina', continent: 'SA' },
+  // Europa
+  { id: 'islandia', name: 'Islandia', continent: 'EU' },
+  { id: 'gran-bretana', name: 'Gran Bretaña', continent: 'EU' },
+  { id: 'escandinavia', name: 'Escandinavia', continent: 'EU' },
+  { id: 'europa-del-norte', name: 'Europa del Norte', continent: 'EU' },
+  { id: 'europa-occidental', name: 'Europa Occidental', continent: 'EU' },
+  { id: 'europa-meridional', name: 'Europa Meridional', continent: 'EU' },
+  { id: 'ucrania', name: 'Ucrania', continent: 'EU' },
+  // África
+  { id: 'africa-del-norte', name: 'África del Norte', continent: 'AF' },
+  { id: 'egipto', name: 'Egipto', continent: 'AF' },
+  { id: 'africa-oriental', name: 'África Oriental', continent: 'AF' },
+  { id: 'congo', name: 'Congo', continent: 'AF' },
+  { id: 'africa-del-sur', name: 'África del Sur', continent: 'AF' },
+  { id: 'madagascar', name: 'Madagascar', continent: 'AF' },
+  // Asia
+  { id: 'medio-oriente', name: 'Medio Oriente', continent: 'AS' },
+  { id: 'afganistan', name: 'Afganistán', continent: 'AS' },
+  { id: 'india', name: 'India', continent: 'AS' },
+  { id: 'siam', name: 'Siam', continent: 'AS' },
+  { id: 'china', name: 'China', continent: 'AS' },
+  { id: 'mongolia', name: 'Mongolia', continent: 'AS' },
+  { id: 'ural', name: 'Ural', continent: 'AS' },
+  { id: 'siberia', name: 'Siberia', continent: 'AS' },
+  { id: 'yakutsk', name: 'Yakutsk', continent: 'AS' },
+  { id: 'irkutsk', name: 'Irkutsk', continent: 'AS' },
+  { id: 'kamchatka', name: 'Kamchatka', continent: 'AS' },
+  { id: 'japon', name: 'Japón', continent: 'AS' },
+  // Oceanía
+  { id: 'indonesia', name: 'Indonesia', continent: 'OC' },
+  { id: 'nueva-guinea', name: 'Nueva Guinea', continent: 'OC' },
+  { id: 'australia-occidental', name: 'Australia Occidental', continent: 'OC' },
+  { id: 'australia-oriental', name: 'Australia Oriental', continent: 'OC' },
+];
+
+/** Aristas clásicas del Risk de mesa (incluye los pasos marítimos de Alaska-Kamchatka y Brasil-África del Norte). */
+const EDGES = [
+  ['alaska', 'territorios-del-noroeste'], ['alaska', 'alberta'], ['alaska', 'kamchatka'],
+  ['territorios-del-noroeste', 'alberta'], ['territorios-del-noroeste', 'ontario'], ['territorios-del-noroeste', 'groenlandia'],
+  ['alberta', 'ontario'], ['alberta', 'estados-unidos-occidentales'],
+  ['ontario', 'quebec'], ['ontario', 'estados-unidos-orientales'], ['quebec', 'groenlandia'], ['quebec', 'estados-unidos-orientales'],
+  ['groenlandia', 'islandia'],
+  ['estados-unidos-occidentales', 'estados-unidos-orientales'], ['estados-unidos-occidentales', 'america-central'],
+  ['estados-unidos-orientales', 'america-central'],
+  ['america-central', 'venezuela'],
+  ['venezuela', 'peru'], ['venezuela', 'brasil'], ['peru', 'brasil'], ['brasil', 'argentina'], ['peru', 'argentina'], ['brasil', 'africa-del-norte'],
+  ['islandia', 'gran-bretana'], ['gran-bretana', 'europa-occidental'], ['gran-bretana', 'europa-del-norte'],
+  ['escandinavia', 'europa-del-norte'], ['escandinavia', 'ucrania'], ['europa-del-norte', 'europa-occidental'], ['europa-del-norte', 'europa-meridional'], ['europa-del-norte', 'ucrania'],
+  ['europa-occidental', 'europa-meridional'], ['europa-occidental', 'africa-del-norte'],
+  ['europa-meridional', 'africa-del-norte'], ['europa-meridional', 'egipto'], ['europa-meridional', 'medio-oriente'], ['europa-meridional', 'ucrania'],
+  ['ucrania', 'medio-oriente'], ['ucrania', 'afganistan'], ['ucrania', 'ural'],
+  ['africa-del-norte', 'egipto'], ['africa-del-norte', 'africa-oriental'], ['africa-del-norte', 'congo'],
+  ['egipto', 'africa-oriental'], ['egipto', 'medio-oriente'],
+  ['africa-oriental', 'congo'], ['africa-oriental', 'africa-del-sur'], ['africa-oriental', 'madagascar'],
+  ['congo', 'africa-del-sur'], ['africa-del-sur', 'madagascar'],
+  ['medio-oriente', 'afganistan'], ['medio-oriente', 'india'],
+  ['afganistan', 'ural'], ['afganistan', 'china'], ['afganistan', 'india'],
+  ['ural', 'siberia'], ['ural', 'china'],
+  ['siberia', 'yakutsk'], ['siberia', 'irkutsk'], ['siberia', 'mongolia'], ['siberia', 'china'],
+  ['yakutsk', 'irkutsk'], ['yakutsk', 'kamchatka'],
+  ['irkutsk', 'kamchatka'], ['irkutsk', 'mongolia'],
+  ['kamchatka', 'japon'], ['kamchatka', 'mongolia'],
+  ['mongolia', 'china'], ['mongolia', 'japon'],
+  ['china', 'india'], ['china', 'siam'], ['china', 'japon'],
+  ['india', 'siam'], ['siam', 'indonesia'],
+  ['indonesia', 'nueva-guinea'], ['indonesia', 'australia-occidental'],
+  ['nueva-guinea', 'australia-oriental'], ['nueva-guinea', 'australia-occidental'],
+  ['australia-occidental', 'australia-oriental'],
+];
+
+export const TERRITORY_IDS = TERRITORIES.map((t) => t.id);
+
+const TER_BY_ID = new Map(TERRITORIES.map((t) => [t.id, t]));
+
+/** Adyacencias simétricas: id → [ids vecinos]. */
+export const ADJ = new Map(TERRITORY_IDS.map((id) => [id, []]));
+for (const [a, b] of EDGES) {
+  if (!ADJ.has(a) || !ADJ.has(b)) throw new Error(`arista con territorio desconocido: ${a}-${b}`);
+  ADJ.get(a).push(b);
+  ADJ.get(b).push(a);
+}
+
+export const neighbors = (id) => ADJ.get(id) || [];
+
+export const TERRITORY_BY_ID = (id) => TER_BY_ID.get(id);
+
+export const CONTINENT_OF = (id) => TER_BY_ID.get(id)?.continent;
+
+export const CONTINENT_TERRITORIES = (() => {
+  const out = {};
+  for (const c of Object.keys(CONTINENTS)) out[c] = TERRITORIES.filter((t) => t.continent === c).map((t) => t.id);
+  return out;
+})();
+
+export const territoryName = (id) => TER_BY_ID.get(id)?.name ?? id;
+
+/** Países del reparto inicial ("claiming"): 42 tarjetas más dos comodines. */
+export const CLAIM_DECK = [...TERRITORY_IDS, ...TERRITORY_IDS, 'comodin', 'comodin'];

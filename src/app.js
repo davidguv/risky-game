@@ -1,0 +1,772 @@
+/* Risky — Risk clásico, isométrico y P2P, con las dinámicas de interfaz de Chesstopia.
+   Sin servidor de juego: solo hay un broker de señalización público; el estado de la partida
+   viaja por WebRTC y el anfitrión es la única fuente de verdad. */
+import { Board } from './board-render.js';
+import { Net, APP_VERSION, randomCode, randomId, wrap } from './net.js';
+import { Hud, openBattle } from './hud.js';
+import {
+  PHASE,
+  COLORS,
+  AVATARS,
+  MIN_PLAYERS,
+  MAX_PLAYERS,
+  newState,
+  applyAction,
+  dealInitialState,
+  resolveBattle,
+  ownedTerritories,
+  continentsHeld,
+  tradeValue,
+} from './rules.js';
+import { CONTINENTS, CONTINENT_TERRITORIES, neighbors, territoryName } from './board.js';
+import { FAVICON, icon } from './icons.js';
+import { h, ico, toast, sheet, dialog, colorOf, dieFace } from './ui.js';
+
+document.getElementById('favicon').href = FAVICON;
+// gancho de depuración: resuelve cuando PeerJS está disponible
+window.PeerJsReady = import('./net.js').then((m) => m.loadPeerJS()).catch(() => null);
+
+/* ---------------------------------------------------------------- preferencias locales */
+const LS = {
+  key: 'risky:prefs',
+  read() {
+    try {
+      return JSON.parse(localStorage.getItem(this.key) || '{}');
+    } catch {
+      return {};
+    }
+  },
+  write(patch) {
+    localStorage.setItem(this.key, JSON.stringify({ ...this.read(), ...patch }));
+  },
+};
+const PREFS = LS.read();
+const UID = localStorage.getItem('risky:uid') || randomId(10);
+localStorage.setItem('risky:uid', UID);
+
+const dice = () => 1 + Math.floor(Math.random() * 6);
+const terContinent = (id) => Object.keys(CONTINENT_TERRITORIES).find((c) => CONTINENT_TERRITORIES[c].includes(id)) ?? 'NA';
+
+/* ---------------------------------------------------------------- app */
+class App {
+  constructor() {
+    this.state = newState(null);
+    this.state.id = 0;
+    this.net = null;
+    this.board = null;
+    this.log = []; // acciones reproducidas (envueltas)
+    this.seen = 0;
+    this.mode = 'attack';
+    this.selected = null;
+    this.shownWinner = false;
+    this.askNameDone = false;
+  }
+
+  get me() {
+    return this.state.players.find((p) => p.id === UID) ?? null;
+  }
+  get isHost() {
+    return !!this.net?.isHost;
+  }
+  get myTurn() {
+    return this.state.players[this.state.turn]?.id === UID;
+  }
+
+  async boot() {
+    this.hud = new Hud(document.getElementById('hud'), {
+      onMenu: () => this.openMenu(),
+      onChat: () => this.openChat(),
+      onCards: () => this.openCards(),
+      onPlayers: () => this.openPlayers(),
+      onReinforce: () => this.setMode('reinforce'),
+      onAttack: () => this.setMode('attack'),
+      onMove: () => this.setMode('move'),
+      onEnd: () => this.endTurn(),
+      onFit: () => this.board?.fit(),
+    });
+    this.hud.showLobby();
+
+    const params = new URLSearchParams(location.search);
+    const code = (params.get('s') || params.get('g') || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8);
+    if (code) history.replaceState(null, '', location.pathname);
+
+    this.board = await new Board(document.getElementById('map-root')).mount();
+    this.board.onTerritoryTap = (id) => this.tapTerritory(id);
+    this.board.onBackgroundTap = () => this.clearSelection();
+    this.board.setState(this.state, UID);
+
+    if (code) this.joinRoom(code);
+    else this.openHome();
+  }
+
+  /* ------------------------------------------------------------ reproducción de acciones */
+  /** Aplica todas las acciones nuevas desde this.seen y repinta. */
+  flush() {
+    let changed = false;
+    while (this.seen < this.log.length) {
+      const item = this.log[this.seen++];
+      const action = item?.action ?? item;
+      const err = applyAction(this.state, action);
+      if (err && PHASE.LOBBY !== action.type) console.warn('acción rechazada', action.type, err.error);
+      changed = true;
+      if (action.type === 'start') this.onStarted();
+    }
+    if (changed) this.render();
+  }
+
+  /** Publica una acción como mía. El anfitrión la añade a su log; el invitado la manda al anfitrión. */
+  act(action) {
+    if (!this.isHost && !this.net?.hostConn?.open) return toast('Sin conexión con el anfitrión', 'bad');
+    const ok = this.net.publish(wrap(UID, action));
+    if (!ok) return;
+    if (this.isHost) {
+      // al entrar al log se dispara onAction y flush() la aplica
+    }
+  }
+
+  onStarted() {
+    this.lobbyEl?.remove();
+    this.lobbyEl = null;
+    this.hud.showGame();
+    this.shownWinner = false;
+    this.lastRound = 1;
+  }
+
+  /* ------------------------------------------------------------ render */
+  render() {
+    this.board?.setState(this.state, UID);
+    this.board && (this.board.selector = this.selected);
+    this.board?.paintTerritories();
+    this.hud.update(this.state, UID, this.hintText());
+    if (this.lobbyEl) this.renderLobby();
+    if (this.state.phase === PHASE.DONE && !this.shownWinner) {
+      this.shownWinner = true;
+      this.showWinner();
+    }
+    if (this.board) {
+      const cur = this.state.players[this.state.turn];
+      if (cur && cur.id !== this.lastTurn && this.state.phase !== PHASE.LOBBY) {
+        this.lastTurn = cur.id;
+        // aviso breve de turno, sin robar la vista: el mapa se queda donde está
+        if (this.myTurn) toast('Tu turno', 'good', 1600);
+      }
+    }
+  }
+
+  hintText() {
+    const s = this.state;
+    if (s.phase === PHASE.LOBBY) return 'Sala de guerra';
+    if (s.phase === PHASE.DONE) return 'Mundo conquistado';
+    if (!this.myTurn) return `Turno de ${s.players[s.turn]?.name ?? '—'} · ${s.round > 1 ? `ronda ${s.round}` : 'primera ronda'}`;
+    if (this.mode === 'reinforce') {
+      if (!s.pending) return 'Sin tropas pendientes: pasa a atacar';
+      return `Toca tus territorios para colocar tropas · quedan ${s.pending}`;
+    }
+    if (this.mode === 'move') {
+      if (!this.selected) return 'Toca un territorio tuyo con 2+ tropas';
+      return `Mover desde ${territoryName(this.selected)}: toca un destino conectado`;
+    }
+    if (this.selected) return `${territoryName(this.selected)} · ${s.territories[this.selected].troops} tropas · toca un vecino enemigo`;
+    if (s.pending > 0) return `${s.pending} tropas sin colocar (usa «Repartir» o toca un territorio)`;
+    return 'Toca un territorio tuyo con 2+ tropas y luego un vecino enemigo';
+  }
+
+  setMode(mode) {
+    this.mode = mode;
+    this.selected = null;
+    this.hud.setMode(mode);
+    this.render();
+  }
+
+  clearSelection() {
+    this.selected = null;
+    if (this.board) this.board.selector = null;
+    this.render();
+  }
+
+  /* ------------------------------------------------------------ portada */
+  openHome() {
+    this.clearHome();
+    const prefs = LS.read();
+    const nameInput = h('input', { class: 'input', maxlength: 16, autocomplete: 'nickname', placeholder: 'Tu general', value: prefs.name || '' });
+    const codeInput = h('input', { class: 'input', maxlength: 8, placeholder: 'CÓDIGO', autocapitalize: 'characters', spellcheck: 'false', style: 'text-transform:uppercase;letter-spacing:.18em;text-align:center;font-weight:800' });
+    let color = prefs.color || COLORS[0].id;
+    let avatar = prefs.avatar || AVATARS[0];
+    const swatches = h('div', { style: 'display:flex;gap:8px;justify-content:center;margin:6px 0 12px;flex-wrap:wrap' });
+    const avatars = h('div', { style: 'display:flex;gap:6px;justify-content:center;margin:4px 0 2px;flex-wrap:wrap' });
+    const paintColors = () => {
+      swatches.innerHTML = '';
+      for (const c of COLORS) {
+        const b = h('button', { 'aria-label': c.name, style: `width:38px;height:26px;border-radius:6px;border:3px solid ${color === c.id ? '#fff' : 'transparent'};background:${c.fill};box-shadow:0 3px 0 ${c.dark};${color === c.id ? `outline:3px solid ${c.fill}` : ''}` });
+        b.onclick = () => ((color = c.id), paintColors());
+        swatches.append(b);
+      }
+    };
+    const paintAvatars = () => {
+      avatars.innerHTML = '';
+      for (const a of AVATARS) {
+        const b = h('button', { class: 'btn small', style: avatar === a ? 'background:#fffbea;box-shadow:0 2px 0 #f6e05e' : '' }, a);
+        b.onclick = () => ((avatar = a), paintAvatars());
+        avatars.append(b);
+      }
+    };
+    paintColors();
+    paintAvatars();
+    const save = () => LS.write({ name: nameInput.value.trim() || 'General', color, avatar });
+
+    const create = h('button', { class: 'btn primary big', style: 'width:100%', html: `${ico('globe')} Crear partida` });
+    const join = h('button', { class: 'btn' }, 'Entrar');
+    create.onclick = () => {
+      save();
+      this.hostRoom();
+    };
+    join.onclick = () => {
+      const c = codeInput.value.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (c.length < 4) return toast('Escribe el código de la sala', 'bad');
+      save();
+      this.joinRoom(c);
+    };
+    nameInput.addEventListener('keydown', (e) => e.key === 'Enter' && create.click());
+    codeInput.addEventListener('keydown', (e) => e.key === 'Enter' && join.click());
+
+    const logo = h('div', { style: 'width:78px;height:78px;margin:0 auto 4px;filter:drop-shadow(0 6px 0 rgba(0,0,0,.16))' });
+    logo.innerHTML = icon('globe').replace('width="1em" height="1em"', 'width="78" height="78"');
+    const card = h(
+      'div',
+      { class: 'card', style: 'text-align:center' },
+      logo,
+      h('h1', { style: 'font-size:36px;font-weight:800;margin:0;letter-spacing:-.02em' }, 'Risky'),
+      h('p', { class: 'muted', style: 'margin:2px 0 16px;font-weight:700' }, 'Conquista el mundo con amigos. Sin servidores.'),
+      h('div', { class: 'dlg-sub', style: 'text-align:left;margin:0 4px 4px' }, 'TU GENERAL'),
+      nameInput,
+      h('div', { class: 'dlg-sub', style: 'text-align:left;margin:12px 4px 0' }, 'COLOR'),
+      swatches,
+      avatars,
+      h('div', { style: 'height:8px' }),
+      create,
+      h('div', { class: 'muted small', style: 'display:flex;align-items:center;gap:10px;margin:14px 0' }, h('div', { style: 'flex:1;height:2px;background:#e2e8f0' }), 'o entra en una', h('div', { style: 'flex:1;height:2px;background:#e2e8f0' })),
+      h('div', { style: 'display:flex;gap:8px' }, codeInput, join),
+      h('p', { class: 'muted small', style: 'margin-top:14px' }, 'La partida viaja cifrada (DTLS) entre los navegadores.'),
+      h('p', { class: 'small muted', style: 'opacity:.55;margin:2px 0 0' }, `v${APP_VERSION}`),
+    );
+    const host = h('div', { class: 'scene' }, card);
+    document.getElementById('scene-root').appendChild(host);
+    this.homeEl = host;
+    setTimeout(() => nameInput.focus(), 150);
+  }
+
+  clearHome() {
+    this.homeEl?.remove();
+    this.homeEl = null;
+  }
+
+  /* ------------------------------------------------------------ red */
+  newNet() {
+    const net = new Net({
+      onOpen: () => {
+        if (this.lobbyEl) this.renderLobby();
+      },
+      onClose: () => {
+        if (this.lobbyEl) this.renderLobby();
+        if (!this.isHost && !this.homeEl) toast('Se ha cortado la conexión con el anfitrión', 'bad', 4200);
+      },
+      onSync: (actions) => {
+        // estado completo al entrar: se reemplaza el log local y se reproduce
+        this.log = actions.slice();
+        this.seen = 0;
+        this.state = newState(this.state.room);
+        this.flush();
+        if (this.state.phase === PHASE.LOBBY) this.openLobby();
+        else if (!this.hud.tray.parentElement.isConnected) this.hud.showGame();
+        if (!this.state.players.some((p) => p.id === UID) && this.state.phase === PHASE.LOBBY) this.act({ type: 'join', player: this.playerPayload() });
+      },
+      onAction: (item) => {
+        // toda acción (propia, del anfitrión o rebotada) entra por el log y se aplica en el mismo orden
+        this.log.push(item);
+        this.flush();
+        if (item?.action?.type === 'join' && this.state.phase === PHASE.LOBBY) this.renderLobby();
+      },
+      onStatus: (s) => this.setConnBadge(s),
+    });
+    return net;
+  }
+
+  setConnBadge(status) {
+    this.connStatus = status;
+    this.hud.setStatus?.(status);
+    if (this.lobbyEl) this.renderLobby();
+  }
+
+  async hostRoom() {
+    this.clearHome();
+    this.state.room = randomCode(5);
+    this.state.players = [];
+    this.log = [];
+    this.seen = 0;
+    this.net = this.newNet();
+    const loading = dialog([h('div', { class: 'dlg-head' }, h('div', { class: 'dlg-title' }, 'Abriendo la sala…')), h('p', { class: 'muted' }, 'Contactando con el servidor de emparejamiento.')]);
+    try {
+      await this.net.host(this.state.room);
+      loading.close();
+      this.act({ type: 'join', player: this.playerPayload() });
+      this.openLobby();
+    } catch (err) {
+      loading.close();
+      if (err.code === 'taken') {
+        this.state.room = randomCode(6);
+        return this.hostRoom();
+      }
+      toast(err.message || 'No se pudo crear la sala', 'bad', 5200);
+      this.openHome();
+    }
+  }
+
+  async joinRoom(code) {
+    this.clearHome();
+    this.state.room = code;
+    this.state.players = [];
+    this.log = [];
+    this.seen = 0;
+    this.net = this.newNet();
+    const loading = dialog([
+      h('div', { class: 'dlg-head' }, h('div', { class: 'dlg-title' }, 'Entrando…')),
+      h('p', { class: 'muted' }, `Sala ${code.toUpperCase()}. Si tu rival aún está abriendo la sala, dale unos segundos.`),
+    ]);
+    try {
+      await this.net.join(code);
+      loading.close();
+      this.openLobby();
+      if (!LS.read().name) setTimeout(() => this.askName(), 400);
+    } catch (err) {
+      loading.close();
+      toast(err.message || 'No se pudo entrar en la sala', 'bad', 5200);
+      this.openHome();
+    }
+  }
+
+  /** El invitado que entra por enlace sin nombre elegido lo pregunta en la propia sala. */
+  askName() {
+    const saved = LS.read().name;
+    if (saved) {
+      this.act({ type: 'join', player: this.playerPayload() });
+      return;
+    }
+    if (this.me || this.state.phase !== PHASE.LOBBY) {
+      this.act({ type: 'join', player: this.playerPayload() });
+      return;
+    }
+    const input = h('input', { class: 'input', maxlength: 16, placeholder: 'Tu nombre de general' });
+    const ok = h('button', { class: 'btn primary big', style: 'width:100%;margin-top:10px' }, 'Entrar en la mesa');
+    const sh = sheet('¿Cómo te llamas?', [input, ok], { onClose: () => this.act({ type: 'join', player: this.playerPayload() }) });
+    const send = () => {
+      LS.write({ name: input.value.trim() || 'General' });
+      this.act({ type: 'join', player: this.playerPayload() });
+      sh.close();
+    };
+    ok.onclick = send;
+    input.addEventListener('keydown', (e) => e.key === 'Enter' && send());
+    setTimeout(() => input.focus(), 200);
+  }
+
+  playerPayload() {
+    const p = LS.read();
+    return { id: UID, name: p.name || 'General', color: p.color || COLORS[0].id, avatar: p.avatar || AVATARS[0] };
+  }
+
+  /* ------------------------------------------------------------ sala de espera */
+  openLobby() {
+    this.hud.showLobby();
+    this.lobbyEl?.remove();
+    const code = h('div', { class: 'code-big' }, this.state.room.toUpperCase());
+    const link = h('input', { class: 'input', readonly: true, value: this.shareUrl() });
+    const copy = h('button', { class: 'btn', style: 'flex:none' }, 'Copiar');
+    copy.onclick = () => this.copyLink(copy);
+    this.lobbyPlayers = h('div', { class: 'players-list' });
+    this.lobbyStart = h('button', { class: 'btn primary big', style: 'width:100%', disabled: true }, 'Comenzar conquista');
+    this.lobbyStart.onclick = () => this.startGame();
+    const leave = h('button', { class: 'btn ghost', style: 'width:100%;margin-top:8px' }, 'Salir');
+    leave.onclick = () => location.reload();
+    this.lobbyNote = h('p', { class: 'note', style: 'margin-top:10px' });
+    const card = h(
+      'div',
+      { class: 'card', style: 'max-width:460px' },
+      h('div', { class: 'dlg-head' }, h('div', { class: 'bust', style: 'background:#2f6f8f' }, '⚑'), h('div', {}, h('div', { class: 'dlg-title' }, 'Sala de guerra'), h('div', { class: 'dlg-sub' }, 'Comparte el enlace con tus rivales'))),
+      code,
+      h('div', { class: 'link-row' }, link, copy),
+      this.lobbyPlayers,
+      this.lobbyStart,
+      leave,
+      this.lobbyNote,
+    );
+    const host = h('div', { class: 'scene' }, card);
+    document.getElementById('scene-root').appendChild(host);
+    this.lobbyEl = host;
+    this.renderLobby();
+    // el invitado entró por enlace: pide nombre una sola vez y avisa al anfitrión
+    if (!this.me && !this.askNameDone) {
+      this.askNameDone = true;
+      setTimeout(() => this.askName(), 500);
+    }
+  }
+
+  shareUrl() {
+    return `${location.origin}${location.pathname}?s=${this.state.room}`;
+  }
+
+  copyLink(btn) {
+    const url = this.shareUrl();
+    const done = () => {
+      btn.textContent = '¡Copiado!';
+      setTimeout(() => (btn.textContent = 'Copiar'), 1400);
+      toast('Enlace copiado. Pásaselo a quien quieras.', 'good');
+    };
+    const fallback = () => {
+      const i = document.createElement('textarea');
+      i.value = url;
+      i.style.position = 'fixed';
+      i.style.opacity = '0';
+      document.body.appendChild(i);
+      i.select();
+      try {
+        document.execCommand('copy');
+      } catch {
+        /* nada */
+      }
+      i.remove();
+      done();
+    };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(url).then(done).catch(fallback);
+    else fallback();
+  }
+
+  renderLobby() {
+    if (!this.lobbyPlayers || !this.lobbyEl?.isConnected) return;
+    this.lobbyPlayers.innerHTML = '';
+    const s = this.state;
+    for (const p of s.players) {
+      const c = colorOf(COLORS, p.color);
+      const isMe = p.id === UID;
+      this.lobbyPlayers.append(
+        h(
+          'div',
+          { class: 'pline' + (isMe ? ' me' : '') },
+          h('span', { class: 'dot', style: `background:${c.fill}` }),
+          h('span', { class: 'nm' }, `${p.avatar ?? ''} ${p.name}`),
+          h('span', { class: 'tag' }, isMe ? 'Tú' : s.players[0]?.id === p.id ? 'Anfitrión' : ''),
+        ),
+      );
+    }
+    if (s.players.length < MIN_PLAYERS) this.lobbyPlayers.append(h('p', { class: 'muted small center' }, 'Falta al menos un rival más.'));
+    const canStart = this.isHost && s.players.length >= MIN_PLAYERS && s.players.length <= MAX_PLAYERS;
+    this.lobbyStart.disabled = !canStart;
+    this.lobbyStart.textContent = this.isHost ? (s.players.length < MIN_PLAYERS ? 'Esperando rivales…' : 'Comenzar conquista') : 'Esperando al anfitrión…';
+    this.lobbyNote.textContent = this.isHost
+      ? 'Tú repartes el mundo y resuelves los dados. Pasa el enlace a quien quieras: hasta 6 generales.'
+      : 'El reparto y los dados los resuelve el anfitrión. Si se cae su pestaña, la mesa se para.';
+  }
+
+  startGame() {
+    if (!this.isHost) return toast('Solo el anfitrión puede empezar');
+    if (this.state.players.length < MIN_PLAYERS) return toast('Falta un rival');
+    this.act({ type: 'start', ...dealInitialState(this.state, Math.floor(Math.random() * 2 ** 31)) });
+    toast('¡A conquistar el mundo!', 'good');
+  }
+
+  /* ------------------------------------------------------------ interacción con el mapa */
+  tapTerritory(id) {
+    const s = this.state;
+    if (s.phase === PHASE.LOBBY) return;
+    if (s.phase === PHASE.DONE) return this.inspect(id);
+    const t = s.territories[id];
+    if (!this.myTurn) return this.inspect(id);
+    const me = UID;
+
+    // 1) si hay tropas pendientes, tocar un territorio propio las coloca
+    if (s.pending > 0 && !this.selected && t.owner === me && this.mode !== 'move') {
+      this.act({ type: 'reinforce', territories: [id], armies: 1 });
+      return;
+    }
+    if (this.mode === 'move') {
+      if (!this.selected) {
+        if (t.owner === me && t.troops > 1) {
+          this.selected = id;
+          this.render();
+        } else this.inspect(id);
+        return;
+      }
+      if (id === this.selected) return this.clearSelection();
+      if (t.owner === me) {
+        const n = s.territories[this.selected].troops - 1;
+        this.act({ type: 'fortify', from: this.selected, to: id, troops: n });
+        this.selected = null;
+        this.mode = 'attack';
+        this.hud.setMode('attack');
+        this.render();
+      } else toast('Solo puedes mover entre territorios tuyos', 'bad', 1600);
+      return;
+    }
+    if (this.selected) {
+      if (id === this.selected) return this.clearSelection();
+      if (t.owner !== me && neighbors(this.selected).includes(id)) return this.openAttack(this.selected, id);
+      if (t.owner === me && t.troops > 1) {
+        this.selected = id;
+        this.render();
+      } else this.inspect(id);
+      return;
+    }
+    if (t.owner === me) {
+      if (t.troops < 2) {
+        this.inspect(id);
+        return toast('Necesitas 2+ tropas para atacar desde ahí', '', 1600);
+      }
+      this.selected = id;
+      this.mode = 'attack';
+      this.hud.setMode('attack');
+      this.render();
+      return;
+    }
+    this.inspect(id);
+  }
+
+  inspect(id) {
+    const s = this.state;
+    const t = s.territories[id];
+    const cont = CONTINENTS[terContinent(id)];
+    const owner = s.players.find((p) => p.id === t.owner);
+    const c = owner ? colorOf(COLORS, owner.color) : null;
+    const sh = sheet(territoryName(id), [
+      h('div', { class: 'kv' }, h('span', {}, 'Continente'), h('span', {}, `${cont.name} · +${cont.bonus}`)),
+      h('div', { class: 'kv' }, h('span', {}, 'Dueño'), h('b', { style: c ? `color:${c.dark}` : '' }, owner ? owner.name : 'Nadie')),
+      h('div', { class: 'kv' }, h('span', {}, 'Tropas'), h('b', {}, String(t.troops))),
+      h('div', { class: 'kv' }, h('span', {}, 'Fronteras'), h('span', { class: 'small', style: 'max-width:60%;text-align:right' }, neighbors(id).map(territoryName).join(', '))),
+      h('div', { style: 'height:10px' }),
+      h('button', { class: 'btn primary', style: 'width:100%', onclick: () => sh.close() }, 'Cerrar'),
+    ]);
+  }
+
+  openAttack(from, to) {
+    const s = this.state;
+    const defenderId = s.territories[to].owner;
+    const defender = s.players.find((p) => p.id === defenderId);
+    let curFrom = s.territories[from].troops;
+    let curTo = s.territories[to].troops;
+    const mie = this.me?.name ?? 'Tú';
+    openBattle({
+      from,
+      to,
+      attackers: curFrom,
+      defenders: curTo,
+      playerName: mie,
+      defenderName: defender?.name ?? 'Nadie',
+      onRoll: async () => {
+        // el anfitrión tira los dados y publica solo el resultado; el invitado usa los mismos números
+        const r = resolveBattle(curFrom, curTo, this.isHost ? dice : () => 1 + Math.floor(Math.random() * 6));
+        curFrom -= r.lostAtk;
+        curTo -= r.lostDef;
+        this.act({ type: 'attack', from, to, dice: [r.lostDef, r.lostAtk] });
+        return { ...r, attackerTroops: curFrom, defenderTroops: curTo };
+      },
+      onDone: (r) => {
+        if (r && r.defenderTroops <= 0) this.chooseSpoils(from, to);
+      },
+    }).then(() => {
+      this.selected = null;
+      this.render();
+    });
+  }
+
+  chooseSpoils(from, to) {
+    const max = this.state.territories[from].troops - 1;
+    if (max < 1) return;
+    const input = h('input', { type: 'range', min: 1, max, value: String(max), style: 'width:100%' });
+    const label = h('div', { class: 'dlg-title center' }, `${max} ${max === 1 ? 'tropa' : 'tropas'}`);
+    input.oninput = () => (label.textContent = `${input.value} ${input.value === '1' ? 'tropa' : 'tropas'}`);
+    const ok = h('button', { class: 'btn primary big', style: 'width:100%' }, 'Ocupar territorio');
+    const sh = sheet(`${territoryName(to)} es tuyo`, [
+      h('p', { class: 'muted small' }, `Desde ${territoryName(from)} (${this.state.territories[from].troops} tropas). Deja al menos una en la retaguardia.`),
+      label,
+      input,
+      h('div', { style: 'height:10px' }),
+      ok,
+    ]);
+    ok.onclick = () => {
+      this.act({ type: 'conquer', from, to, move: Number(input.value) });
+      sh.close();
+    };
+  }
+
+  /* ------------------------------------------------------------ turno */
+  endTurn() {
+    const s = this.state;
+    if (!this.myTurn) return;
+    if (s.pending > 0) return toast(`Te quedan ${s.pending} tropas por colocar`, 'bad');
+    let eliminated = null;
+    for (const p of s.players) if (p.id !== UID && ownedTerritories(s, p.id).length === 0) eliminated = p.id;
+    this.selected = null;
+    this.mode = 'attack';
+    this.act({ type: 'endTurn', eliminated });
+    if (eliminated) {
+      const p = s.players.find((x) => x.id === eliminated);
+      toast(`${p?.name ?? 'Un rival'} ha caído`, 'good', 3200);
+    }
+  }
+
+  /* ------------------------------------------------------------ hojas */
+  openMenu() {
+    const s = this.state;
+    const rows = [
+      ['globe', 'Ver todo el mapa', () => (this.board.fit(), sh.close())],
+      ['flag', 'Jugadores', () => (sh.close(), this.openPlayers())],
+      ['cards', 'Mis cartas', () => (sh.close(), this.openCards())],
+      ['chat', 'Diálogo', () => (sh.close(), this.openChat())],
+      ['gearDark', 'Cómo se juega', () => (sh.close(), this.openHelp())],
+    ];
+    const sh = sheet('Menú', [
+      h('div', { class: 'players-list' }, ...rows.map(([ic, label, fn]) => {
+        const b = h('button', { class: 'btn', style: 'justify-content:flex-start;width:100%' }, h('span', { style: 'width:24px;display:grid', html: ico(ic) }), label);
+        b.onclick = fn;
+        return b;
+      })),
+      h('div', { class: 'note', style: 'margin-top:10px' }, `Sala ${s.room?.toUpperCase() ?? '—'} · ${s.players.length} generales · ronda ${s.round}`),
+      h('button', { class: 'btn bad', style: 'width:100%;margin-top:10px', onclick: () => confirm('¿Abandonar la partida?') && location.reload() }, 'Abandonar'),
+    ]);
+  }
+
+  openPlayers() {
+    const s = this.state;
+    const build = () => {
+      const list = h('div', { class: 'players-list' });
+      for (const p of s.players) {
+        const c = colorOf(COLORS, p.color);
+        const ter = ownedTerritories(s, p.id).length;
+        const held = continentsHeld(s, p.id);
+        list.append(
+          h(
+            'div',
+            { class: 'pline' + (s.players[s.turn]?.id === p.id ? ' turn' : '') + (p.id === UID ? ' me' : '') },
+            h('span', { class: 'dot', style: `background:${c.fill}` }),
+            h('div', { style: 'flex:1' }, h('div', { class: 'nm' }, `${p.avatar ?? ''} ${p.name}`), h('div', { class: 'bonus-row small muted' }, h('span', {}, `${ter} territorios · ${p.hand.length} cartas`), ...held.map((x) => h('span', { class: 'chip held' }, CONTINENTS[x].name)))),
+          ),
+        );
+      }
+      return list;
+    };
+    const sh = sheet('Jugadores', [h('p', { class: 'muted small' }, 'El anillo dorado marca de quién es el turno.'), build(), h('button', { class: 'btn primary', style: 'width:100%', onclick: () => sh.close() }, 'Cerrar')]);
+  }
+
+  openCards() {
+    const s = this.state;
+    const me = this.me;
+    if (!me) return;
+    const selected = new Set();
+    const hand = h('div', { class: 'hand' });
+    const info = h('p', { class: 'muted small center' }, `Próximo cambio: +${tradeValue(s.tradeCount)} tropas`);
+    const tradeBtn = h('button', { class: 'btn primary big', style: 'width:100%;margin-top:8px' }, 'Elige 3 cartas');
+    const paint = () => {
+      hand.innerHTML = '';
+      if (!me.hand.length) hand.append(h('p', { class: 'muted small center' }, 'Aún no tienes cartas. Conquista territorios para ganarlas.'));
+      for (const card of me.hand) {
+        const wild = card.id === 'comodin';
+        const el = h(
+          'button',
+          { class: 'tcard' + (selected.has(card.id) ? ' sel' : '') },
+          h('div', { class: 'sym', html: ico(wild ? 'globe' : 'flag') }),
+          h('div', {}, wild ? 'COMODÍN' : territoryName(card.id)),
+          h('div', {}, wild ? '★' : CONTINENTS[terContinent(card.id)]?.name.split(' ')[0]),
+        );
+        el.onclick = () => {
+          if (selected.has(card.id)) selected.delete(card.id);
+          else if (selected.size < 3) selected.add(card.id);
+          paint();
+        };
+        hand.append(el);
+      }
+      const arr = [...selected];
+      const ter = arr.filter((x) => x !== 'comodin');
+      tradeBtn.disabled = arr.length !== 3 || (arr.length - ter.length > 0 && ter.length < 2) || !this.myTurn;
+      tradeBtn.textContent = arr.length === 3 ? `Cambiar por +${tradeValue(s.tradeCount)} tropas` : `Elige ${3 - arr.length} más`;
+    };
+    paint();
+    tradeBtn.onclick = () => {
+      const cards = [...selected];
+      this.act({ type: 'trade', cards });
+      sh.close();
+      toast(`+${tradeValue(this.state.tradeCount)} tropas para repartir`, 'good');
+    };
+    const sh = sheet('Tus cartas', [
+      h('p', { class: 'muted small' }, 'Cambia tres cartas (mismo símbolo o tres territorios distintos, con hasta un comodín) por tropas extra. Si la carta es de un territorio tuyo, además +2 tropas allí.'),
+      hand,
+      info,
+      tradeBtn,
+    ]);
+  }
+
+  openChat() {
+    const s = this.state;
+    const log = h('div', { class: 'chat-log' });
+    const input = h('input', { class: 'input', maxlength: 200, placeholder: 'Mensaje para la mesa…' });
+    const send = h('button', { class: 'btn primary', style: 'flex:none' }, 'Enviar');
+    const paint = () => {
+      log.innerHTML = '';
+      for (const m of s.chat) {
+        const p = s.players.find((x) => x.id === m.playerId);
+        const c = p ? colorOf(COLORS, p.color).dark : '#4a5568';
+        log.append(h('div', { class: 'chat-line' }, h('b', { style: `color:${c}` }, `${p?.name ?? 'Alguien'}: `), m.text));
+      }
+      log.scrollTop = log.scrollHeight;
+    };
+    paint();
+    const doSend = () => {
+      const text = input.value.trim();
+      if (!text) return;
+      this.act({ type: 'chat', playerId: UID, text, id: randomId(8) });
+      input.value = '';
+      setTimeout(paint, 80);
+    };
+    send.onclick = doSend;
+    input.addEventListener('keydown', (e) => e.key === 'Enter' && doSend());
+    const sh = sheet('Diálogo', [log, h('div', { class: 'link-row' }, input, send)]);
+    setTimeout(() => input.focus(), 200);
+    void sh;
+  }
+
+  openHelp() {
+    const rows = [
+      ['flag', 'Refuerzos', 'Cada turno recibes territorios/3 (mínimo 3) más el bonus de cada continente completo. Toca tus territorios para colocar tropas.'],
+      ['sword', 'Ataques', 'Toca uno de tus territorios con 2+ tropas y luego un vecino enemigo. Hasta 3 dados atacan y 2 defienden; en los empates gana el defensor.'],
+      ['hand', 'Movimiento', 'Una sola maniobra al final de tu turno entre territorios propios conectados.'],
+      ['cards', 'Cartas', 'Cada conquista da una carta: cambia tres por tropas (4, 6, 8, 10, 12, 15…).'],
+      ['globe', 'P2P', 'No hay servidor de juego. El anfitrión reparte, tira los dados y comparte el estado por WebRTC.'],
+    ];
+    sheet('Cómo se juega', [
+      h('div', { class: 'players-list' }, ...rows.map(([ic, title, text]) => h('div', { class: 'pline' }, h('span', { style: 'width:30px;display:grid', html: ico(ic) }), h('div', {}, h('div', { class: 'nm' }, title), h('div', { class: 'small muted', style: 'font-weight:600' }, text))))),
+      h('div', { class: 'bonus-row' }, ...Object.values(CONTINENTS).map((c) => h('span', { class: 'chip' }, `${c.name} +${c.bonus}`))),
+    ]);
+  }
+
+  showWinner() {
+    const s = this.state;
+    const w = s.players.find((p) => p.id === s.winner);
+    if (!w) return;
+    const c = colorOf(COLORS, w.color);
+    dialog([
+      h(
+        'div',
+        { class: 'winner' },
+        h('div', { class: 'big-flag', style: `background:${c.fill}` }),
+        h('h1', { style: 'font-size:28px;margin:6px 0 2px' }, `${w.name} conquista el mundo`),
+        h('p', { class: 'muted' }, w.id === UID ? 'Nadie puede moverte ficha. Bien jugado.' : '¿Revancha?'),
+        h('button', { class: 'btn primary big', style: 'width:100%;margin-top:10px', onclick: () => location.reload() }, 'Nueva partida'),
+      ),
+    ]);
+  }
+}
+
+/* ---------------------------------------------------------------- arranque */
+const app = new App();
+window.__risky = app;
+app.boot().catch((err) => {
+  console.error(err);
+  toast(`No se pudo arrancar: ${err.message}`, 'bad', 8000);
+});
+void dieFace;
