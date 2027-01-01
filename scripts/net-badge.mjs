@@ -14,7 +14,7 @@ const solo = await sp.evaluate(() => {
   return { texto: el?.textContent ?? '', clase: el?.className ?? '' };
 });
 console.log('solitario:', JSON.stringify(solo));
-ok(/1 jugador/i.test(solo.texto), 'en solitario muestra 1 jugador');
+ok(/●\s*1/.test(solo.texto), `en solitario muestra 1 jugador (${solo.texto})`);
 ok(solo.clase.includes('solo'), 'marca la partida como local');
 await sp.close();
 
@@ -34,8 +34,8 @@ await guest.goto(`${URL}?s=${code}`, { waitUntil: 'domcontentloaded' }); await g
 const hostBadge = await host.evaluate(() => document.querySelector('.net-badge')?.textContent ?? '');
 const guestBadge = await guest.evaluate(() => document.querySelector('.net-badge')?.textContent ?? '');
 console.log('anfitrión:', JSON.stringify(hostBadge), '| invitado:', JSON.stringify(guestBadge));
-ok(/\d\/2/.test(hostBadge), `el anfitrión muestra participantes (${hostBadge})`);
-ok(/Conectado|en línea/i.test(guestBadge), `el invitado sabe que está conectado (${guestBadge})`);
+ok(/●\s*2\/2/.test(hostBadge), `el anfitrión muestra participantes (${hostBadge})`);
+ok(/●\s*2\/2/.test(guestBadge), `el invitado sabe que está conectado (${guestBadge})`);
 
 // 3) ruta de la conexión detectada
 const route = await host.evaluate(async () => {

@@ -24,7 +24,24 @@ export function mulberry32(a) {
   };
 }
 
+// Proyección HEXAGONAL (estilo Polytopia): cada casilla se dibuja como un hexágono regular
+// apaisado de 40 px de ancho, en rejilla "pointy-top". La fórmula es la misma que la isométrica
+// (x-y, x+y) pero escalada para que la huella sea un hexágono en vez de un rombo.
 export const toScreen = (x, y) => ({ x: (x - y) * (TILE_W / 2), y: (x + y) * (TILE_H / 2) });
+
+/** Vértices del hexágono de una casilla, en coordenadas del mundo. */
+export function hexPoints(cx, cy, w = TILE_W) {
+  const r = w / 2;          // radio horizontal
+  const h = (w / 2) * (24 / 40); // altura del hexágono (proporción del tablero)
+  return [
+    [cx - r, cy],
+    [cx - r / 2, cy - h],
+    [cx + r / 2, cy - h],
+    [cx + r, cy],
+    [cx + r / 2, cy + h],
+    [cx - r / 2, cy + h],
+  ];
+}
 
 export const CLIMATE_BY_CONTINENT = {
   NA: 'snow',

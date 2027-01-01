@@ -26,3 +26,13 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
 ## Pendiente
 - [ ] PeerServer propio para salas fiables (o sala con id aleatorio por sesión en vez del código).
 - [ ] Reabrir sala conservando el rol de anfitrión al recargar (funciona si el id está libre).
+
+## Motor de objetos 3D (Polytopia)
+- `tools/assets/catalog.js` + `scripts/build-assets.mjs`: pipeline que pre-renderiza modelos CC0
+  (Quaternius) a sprites isométricos con 8 orientaciones y soldados animados
+  (idle/walk/run/attack/die).
+- `src/assets.js`: motor de objetos (carga perezosa, caché, tintes, instancias, animación).
+  Si los sprites faltan, el juego sigue con el dibujo vectorial de siempre.
+- Tablero en HEXÁGONOS (un solo cambio en la proyección) y bosques agrupados como Polytopia.
+- `scripts/visual-check.mjs`: revisión automática de capturas (solapes de interfaz, textos
+  fuera de pantalla, encuadre de los 4 mapas, objetos cargados). Guarda capturas en /tmp/visual.

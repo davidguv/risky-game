@@ -3,6 +3,7 @@
 import { Application, Container, Graphics, Sprite, Text, TextStyle } from 'pixi.js';
 import { makeGrainTexture, buildShadows, WaterFx } from './fx.js';
 import { makeArmy } from './soldier.js';
+import { AssetEngine } from './assets.js';
 import { fogState, fogEnabled, rememberVisible } from './fog.js';
 import { neighbors as neighborsOfState } from './board.js';
 import { playClash, burst } from './clash.js';
@@ -29,7 +30,22 @@ function shade(color, f) {
   const b = Math.min(255, Math.max(0, Math.round((color & 255) * f)));
   return (r << 16) | (g << 8) | b;
 }
-const diamond = (cx, cy, w = TILE_W, h = TILE_H) => [cx, cy - h / 2, cx + w / 2, cy, cx, cy + h / 2, cx - w / 2, cy];
+// Estilo Polytopia: cada casilla es un HEXÁGONO regular apaisado, no un rombo. Se mantiene el
+// nombre `diamond` porque lo usan todos los pintados (terreno, tintes, bordes, selección): así
+// cambiar la forma del tablero es un solo cambio y no una arqueología de 10 sitios.
+const diamond = (cx, cy, w = TILE_W, h = TILE_H) => {
+  const r = w / 2;          // medio ancho
+  const alto = h / 2;       // media altura
+  // hexágono pointy-top achatado: dos picos laterales y cuatro esquinas arriba/abajo
+  return [
+    cx - r, cy,
+    cx - r / 2, cy - alto,
+    cx + r / 2, cy - alto,
+    cx + r, cy,
+    cx + r / 2, cy + alto,
+    cx - r / 2, cy + alto,
+  ];
+};
 
 /** Una casilla de tierra con su canto (la receta exacta de Chesstopia). */
 function drawLandTile(g, p, pal, type, variant) {
@@ -127,8 +143,23 @@ export class Board {
     this.labels = new Container();
     this.fx = new Container();
     this.fogLayer = new Container();
-    this.world.addChild(this.seaBg, this.shadowLayer, this.waterFxLayer, this.terrain, this.marks, this.units, this.labels, this.fx, this.fogLayer);
+    // La decoración (árboles, montañas) va en su PROPIA capa por encima de los tintes de dueño.
+    // Antes estaba dentro del terreno, debajo de la capa de color, y el color la tapaba: los
+    // bosques y las montañas desaparecían bajo una mancha plana.
+    // Capa de sprites 3D (árboles, rocas, soldados pre-renderizados). Va por encima de la
+    // decoración vectorial: si hay sprites, mandan; si no, se ve el dibujo de siempre.
+    this.sprites3d = new Container();
+    this.deco = new Container();
+    this.world.addChild(this.seaBg, this.shadowLayer, this.waterFxLayer, this.terrain, this.marks, this.deco, this.sprites3d, this.units, this.labels, this.fx, this.fogLayer);
     this.waterFx = new WaterFx(this.waterFxLayer);
+    this.assets = new AssetEngine();
+    this.assets.iniciar().then(() => {
+      // precarga de lo que se usa al pintar; si falla, el mapa se queda con el dibujo vectorial
+      return this.assets.precargar(['tree-1', 'tree-2', 'tree-3', 'rock-1', 'bush']);
+    }).then(() => {
+      if (this.worldData) this.pintarSprites(this.worldData);
+    }).catch(() => {});
+
     this.buildWorld(Math.floor(Math.random() * 2 ** 31));
     this.bindInput();
     this.ready = true;
@@ -141,6 +172,8 @@ export class Board {
   /** Genera una isla nueva y pinta el terreno estático (una sola vez). */
   buildWorld(seed) {
     this.customBounds = null;
+    this.thematic = null; // el mundo no es temático: sin esto heredaba el estado del mapa anterior
+    this.deco?.removeChildren().forEach((c) => c.destroy());
     this.terrain.removeChildren().forEach((c) => c.destroy());
     this.marks.removeChildren().forEach((c) => c.destroy());
     const w = generateIsland(seed, 42);
@@ -192,11 +225,15 @@ export class Board {
         drawLandTile(ground, p, PALETTES[t.climate], t.type, rnd());
         // árboles y montañas (en la nieve, pinos oscuros para que no quede un manto plano)
         const snowy = t.climate === 'snow';
-        if (t.type === 'mountain') mountain(deco, p, snowy);
-        else if (t.type === 'forest') pine(deco, p, 0.9 + rnd() * 0.3, snowy);
-        else if (rnd() > 0.62) tree(deco, p, 0.8 + rnd() * 0.3, snowy);
+        const dado = rnd();
+        if (t.type === 'mountain') { if (dado < 0.5) mountain(deco, p, snowy); }
+        else if (t.type === 'forest') { if (dado < 0.4) pine(deco, p, 0.62 + rnd() * 0.18, snowy); }
+        else if (dado < 0.1) tree(deco, p, 0.6 + rnd() * 0.2, snowy);
       }
-    this.terrain.addChild(water, foam, ground, deco);
+    this.terrain.addChild(water, foam, ground);
+    this.deco.removeChildren().forEach((c) => c.destroy());
+    this.deco.addChild(deco);
+    this.pintarSprites(w);
     // espuma en las costas, encima del agua y por debajo de la tierra
     for (let d = 0; d < GRID * 2; d++)
       for (let x = 0; x < GRID; x++) {
@@ -312,6 +349,8 @@ export class Board {
    */
   buildThematicWorld(m, def) {
     this.customBounds = null;
+    this.thematic = m;
+    this.deco?.removeChildren().forEach((c) => c.destroy());
     this.terrain.removeChildren().forEach((c) => c.destroy());
     this.marks.removeChildren().forEach((c) => c.destroy());
     this.thematic = m;
@@ -388,9 +427,10 @@ export class Board {
         if (t.type === 'water') continue;
         const p = toScreen(x, y);
         drawLandTile(ground, p, pal, t.type, rnd());
-        if (t.type === 'mountain') mountain(deco, p, false);
-        else if (t.type === 'forest') pine(deco, p, 0.9 + rnd() * 0.3, false);
-        else if (rnd() > 0.7) tree(deco, p, 0.8 + rnd() * 0.3, false);
+        const dado = rnd();
+        if (t.type === 'mountain') { if (dado < 0.5) mountain(deco, p, false); }
+        else if (t.type === 'forest') { if (dado < 0.4) pine(deco, p, 0.62 + rnd() * 0.18, false); }
+        else if (dado < 0.1) tree(deco, p, 0.6 + rnd() * 0.2, false);
       }
     // estrellas en los mapas espaciales
     if (def.id === 'galaxy') {
@@ -400,7 +440,10 @@ export class Board {
         deco.circle(sx, sy, rnd() * 1.1 + 0.3).fill({ color: 0xffffff, alpha: 0.25 + rnd() * 0.5 });
       }
     }
-    this.terrain.addChild(water, foam, ground, deco);
+    this.terrain.addChild(water, foam, ground);
+    this.deco.removeChildren().forEach((c) => c.destroy());
+    this.deco.addChild(deco);
+    this.pintarSprites(m);
     // espuma en las costas
     for (let d = 0; d < GRID * 2; d++)
       for (let x = 0; x < GRID; x++) {
@@ -469,6 +512,77 @@ export class Board {
     this.resize();
   }
 
+  /**
+   * Coloca los objetos 3D pre-renderizados sobre el terreno: árboles en los bosques, rocas y
+   * arbustos sueltos en el resto. Se usan 8 orientaciones para que no parezca un sello repetido.
+   * Si el motor no tiene sprites, no hace nada y el mapa se queda con el dibujo vectorial.
+   */
+  pintarSprites(w) {
+    if (!this.sprites3d || !this.assets?.listo || !w?.tiles) return 0;
+    this.sprites3d.removeChildren().forEach((c) => c.destroy());
+    const rnd = mulberry32((w.seed ?? 1) ^ 0x51ed270b);
+    // La hoja mide 96 px pero el modelo normalizado ocupa ~77 px dentro de ella. Para que un
+    // árbol mida ~1,5 casillas de alto (36 px) la escala es 36/77 ≈ 0,47. Con 1,05 (el primer
+    // intento) salían árboles de 4 casillas: gigantes y tapando medio mapa.
+    const PX_POR_CASILLA = TILE_H; // 24
+    const altoArbol = 1.9; // árboles más grandes: de lejos se leen como bosque, no como motas
+    const escalaArbol = (altoArbol * PX_POR_CASILLA) / 77;
+    const escalaRoca = (0.7 * PX_POR_CASILLA) / 77;
+    let puestos = 0;
+
+    for (let i = 0; i < w.tiles.length; i++) {
+      const t = w.tiles[i];
+      if (!t || t.type === 'water') continue;
+      const x = i % GRID;
+      const y = Math.floor(i / GRID);
+      const p = toScreen(x, y);
+      let id = null;
+      let escala = escalaArbol;
+      const dado = rnd();
+      const frio = t.climate === 'snow' || t.climate === 'desert';
+
+      if (t.type === 'forest') {
+        // BOSQUES AGRUPADOS (estilo Polytopia): no un árbol por casilla, que de lejos parece
+        // suciedad repartida; sino manchas densas. Se dibuja el árbol solo si la casilla está
+        // dentro de un grupo (se mira cuántos bosques tiene alrededor).
+        let vecinosBosque = 0;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]]) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
+          if (w.tiles[ny * GRID + nx]?.type === 'forest') vecinosBosque += 1;
+        }
+        // En los mapas temáticos el relieve marca bosque en casi toda la tierra: sin tope, el
+        // mapa se vuelve una alfombra verde y no se ven los colores de dueño.
+        const tope = w.thematic ? 0.3 : 0.85; // temáticos: bosques señalados, no alfombra
+        const densidad = Math.min(tope, vecinosBosque >= 4 ? 0.95 : vecinosBosque >= 2 ? 0.55 : 0.18);
+        if (dado < densidad) {
+          id = frio ? (rnd() < 0.5 ? 'pine-1' : 'pine-2') : ['tree-1', 'tree-2', 'tree-3', 'tree-4'][Math.floor(rnd() * 4)];
+          escala = escalaArbol * (0.9 + rnd() * 0.35);
+        }
+      } else if (t.type === 'mountain') {
+        // montaña: roca grande, y a veces un pino agarrado a la ladera
+        if (dado < 0.42) { id = ['rock-1', 'rock-2', 'rock-3'][Math.floor(rnd() * 3)]; escala = escalaRoca * (1 + rnd() * 0.5); }
+        else if (dado < 0.5) { id = 'pine-1'; escala = escalaArbol * 0.8; }
+      } else if (dado < 0.07) {
+        // pradera: algún detalle suelto, muy espaciado
+        id = ['bush', 'bush-flower', 'fern', 'grass'][Math.floor(rnd() * 4)];
+        escala = escalaArbol * 0.5;
+      }
+      if (!id) continue;
+      const tira = this.assets.tira(id, 'base');
+      if (!tira) continue;
+      const sp = this.assets.instancia(id, 'base', { escala, foto: Math.floor(rnd() * tira.columnas) });
+      if (!sp) continue;
+      sp.x = p.x;
+      sp.y = p.y + 3;
+      this.sprites3d.addChild(sp);
+      puestos += 1;
+    }
+    this.sprites3dCount = puestos;
+    return puestos;
+  }
+
   /* ------------------------------------------------------------ estado */
   centerOf(r) {
     const t = this.territories[r];
@@ -533,11 +647,13 @@ export class Board {
       const oc = st?.owner ? this.ownerColor(st.owner) : null;
       const g = this.tints[r];
       if (oc) {
-        g.alpha = 0.78;
+        // 0,46: el color del dueño se lee pero deja ver árboles, montañas y textura del suelo.
+        // Con 0,78 el terreno quedaba tapado por una capa plana de color.
+        g.alpha = 0.60;
         g.tint = oc.fill;
       } else {
         // sin dueño: gris cálido neutro (nunca verde, para no confundirse con el bosque)
-        g.alpha = 0.62;
+        g.alpha = 0.50;
         g.tint = 0xb9b2a6;
       }
     });
@@ -912,9 +1028,10 @@ export class Board {
     // Los mapas de casillas son apaisados por construcción (la proyección isométrica da 2:1) y
     // la pantalla del móvil es alta: en vertical se gira el mundo 90° para llenar el hueco en
     // vez de dejar el mapa como una franja diminuta en el centro.
-    // El mapa del mundo NO se gira: un planeta con el norte a la izquierda no se reconoce.
-    // Los temáticos sí, porque son inventados y en vertical aprovechan mucho mejor la pantalla.
-    this.rotated = !!this.thematic && h > w * 1.1;
+    // NUNCA se gira el mundo: un mapa de lado no se lee, ni el planeta ni los inventados.
+    // Para aprovechar la pantalla alta, los mapas temáticos se GENERAN en vertical (ver
+    // mapgen-land.js), que es la forma correcta: el mapa nace alto en vez de girarlo después.
+    this.rotated = false;
     const boxW = this.rotated ? b.h : b.w;
     const boxH = this.rotated ? b.w : b.h;
     const fitZoom = Math.min(availW / Math.max(1, boxW), availH / Math.max(1, boxH));
@@ -927,11 +1044,19 @@ export class Board {
     void portrait;
     // Mapas temáticos: llenar el hueco manteniendo todo visible. El factor 0,98 evita recortes
     // por el grosor de la casilla y deja un margen mínimo.
+    // El mundo es 2:1 y la pantalla del móvil es vertical: el encuadre completo lo deja en una
+    // franja con casillas de 4 px, imposibles de tocar. Se garantiza un mínimo legible (casilla
+    // de ~14 px) y se deja el resto al paneo; «ver todo» sigue disponible para la vista global.
+    const minLegible = portrait && !this.thematic ? 14 / TILE_W : 0;
     const zoomIn = this.customBounds
-      ? fitZoom * (portrait ? 1.0 : 0.98)
+      ? this.thematic
+        ? fitZoom
+        : Math.max(fitZoom, minLegible)
       : portrait
-        ? Math.min(this.maxZoom, fitZoom * 1.55)
+        ? Math.min(this.maxZoom, Math.max(fitZoom * 1.55, minLegible))
         : fitZoom;
+    // al acercar por encima del encuadre completo, el centro de atención es el territorio propio
+    this.necesitaCentrar = zoomIn > fitZoom * 1.02;
 
     if (!this.didFit) {
       this.cam.zoom = zoomIn;
@@ -984,10 +1109,12 @@ function tree(g, p, s, snowy = false) {
   g.circle(p.x, p.y - 15 * s, 5.5 * s).fill(0x4fbb58);
 }
 
-function mountain(g, p, snowy = false) {
-  g.poly([p.x - 14, p.y + 5, p.x, p.y - 18, p.x + 14, p.y + 5]).fill(snowy ? 0xc3d3e0 : 0x8d99a6);
-  g.poly([p.x, p.y - 18, p.x + 14, p.y + 5, p.x, p.y + 5]).fill(snowy ? 0x9db0c2 : 0x6b7885);
-  g.poly([p.x - 6, p.y - 4, p.x, p.y - 18, p.x + 5, p.y - 5]).fill(0xffffff);
+function mountain(g, p, snowy = false, s = 0.72) {
+  const a = snowy ? 0xa9bccd : 0x7d8a97;
+  const b = snowy ? 0x8ea3b7 : 0x5f6b77;
+  g.poly([p.x - 14 * s, p.y + 5 * s, p.x, p.y - 18 * s, p.x + 14 * s, p.y + 5 * s]).fill(a);
+  g.poly([p.x, p.y - 18 * s, p.x + 14 * s, p.y + 5 * s, p.x, p.y + 5 * s]).fill(b);
+  g.poly([p.x - 5 * s, p.y - 5 * s, p.x, p.y - 18 * s, p.x + 4 * s, p.y - 6 * s]).fill(snowy ? 0xe8f1f8 : 0xd7dee6);
 }
 
 /** Mar que está a menos de `pasos` casillas de la costa (para no pintar océano vacío sin fin). */

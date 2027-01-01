@@ -1,0 +1,242 @@
+{
+ "generado": "2027-01-01T17:05:54.166Z",
+ "tam": 96,
+ "objetos": {
+  "tree-1": {
+   "tipo": "decor",
+   "alto": 2,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/tree-1.base.png"
+    }
+   }
+  },
+  "tree-2": {
+   "tipo": "decor",
+   "alto": 2,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/tree-2.base.png"
+    }
+   }
+  },
+  "tree-3": {
+   "tipo": "decor",
+   "alto": 2,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/tree-3.base.png"
+    }
+   }
+  },
+  "tree-4": {
+   "tipo": "decor",
+   "alto": 2,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/tree-4.base.png"
+    }
+   }
+  },
+  "tree-dead": {
+   "tipo": "decor",
+   "alto": 2,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/tree-dead.base.png"
+    }
+   }
+  },
+  "bush": {
+   "tipo": "decor",
+   "alto": 1.61,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/bush.base.png"
+    }
+   }
+  },
+  "bush-flower": {
+   "tipo": "decor",
+   "alto": 1.61,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/bush-flower.base.png"
+    }
+   }
+  },
+  "fern": {
+   "tipo": "decor",
+   "alto": 0.594,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/fern.base.png"
+    }
+   }
+  },
+  "mushroom": {
+   "tipo": "decor",
+   "alto": 1.19,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/mushroom.base.png"
+    }
+   }
+  },
+  "rock-1": {
+   "tipo": "decor",
+   "alto": 1.401,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/rock-1.base.png"
+    }
+   }
+  },
+  "rock-2": {
+   "tipo": "decor",
+   "alto": 1.246,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/rock-2.base.png"
+    }
+   }
+  },
+  "rock-3": {
+   "tipo": "decor",
+   "alto": 1.333,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/rock-3.base.png"
+    }
+   }
+  },
+  "pine-1": {
+   "tipo": "decor",
+   "alto": 2,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/pine-1.base.png"
+    }
+   }
+  },
+  "pine-2": {
+   "tipo": "decor",
+   "alto": 2,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/pine-2.base.png"
+    }
+   }
+  },
+  "grass": {
+   "tipo": "decor",
+   "alto": 2,
+   "acciones": {
+    "base": {
+     "columnas": 8,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/grass.base.png"
+    }
+   }
+  },
+  "soldier": {
+   "tipo": "unit",
+   "alto": 1.863,
+   "acciones": {
+    "idle": {
+     "columnas": 4,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/soldier.idle.png"
+    },
+    "walk": {
+     "columnas": 6,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/soldier.walk.png"
+    },
+    "run": {
+     "columnas": 6,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/soldier.run.png"
+    },
+    "attack": {
+     "columnas": 6,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/soldier.attack.png"
+    },
+    "die": {
+     "columnas": 6,
+     "filas": 1,
+     "ancho": 96,
+     "alto": 96,
+     "imagen": "assets/soldier.die.png"
+    }
+   }
+  }
+ }
+}

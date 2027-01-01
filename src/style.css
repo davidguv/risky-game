@@ -248,6 +248,7 @@ p {
   left: 0;
   right: 0;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
   padding: max(6px, env(safe-area-inset-top)) 10px 6px;
@@ -257,10 +258,20 @@ p {
   pointer-events: auto;
 }
 .hud-top .stats {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   justify-content: center;
-  gap: clamp(10px, 4vw, 34px);
+  /* hueco real entre datos: sin esto «REFUERZOS» y «TERRITORIO» se pegaban */
+  gap: clamp(10px, 4.5vw, 34px);
+  padding: 0 2px;
+}
+
+/* cada dato con su etiqueta no debe partirse en dos líneas */
+.hud-top .stats > * {
+  white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .stat {
   display: flex;
@@ -858,18 +869,21 @@ p {
 
 /* indicador de red: conectado, participantes en línea y ruta */
 .net-badge {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  top: 6px;
+  /* Chip MUY compacto en la misma fila del marcador, pegado a la derecha. Tres intentos:
+     absolute+left:50% tapaba «RESTANTE»; margin-left:auto se salía de pantalla; fila propia
+     se comía 190 px de alto. Este cabe sin tapar nada ni robar altura. */
+  position: static;
+  flex: 0 0 auto;
+  margin: 0 0 0 4px;
   background: rgba(14, 26, 42, 0.85);
   color: #cbd5e0;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 800;
-  padding: 3px 10px;
+  padding: 2px 7px;
   border-radius: 999px;
   white-space: nowrap;
   box-shadow: 0 2px 8px #0004;
+  line-height: 1.35;
 }
 .net-badge.on {
   background: rgba(47, 133, 90, 0.92);
@@ -880,6 +894,6 @@ p {
   color: #fff;
 }
 .net-badge b {
-  font-size: 13px;
-  margin-right: 2px;
+  font-size: 11px;
+  margin-right: 1px;
 }

@@ -1,0 +1,11 @@
+import { chromium } from 'playwright-core';
+const b = await chromium.launch({ executablePath: process.env.CHROME, args:['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
+const p = await b.newPage({ viewport:{width:900,height:700}, deviceScaleFactor:2 });
+await p.goto('http://127.0.0.1:8097/?fast=1&test=1',{waitUntil:'domcontentloaded'});
+await p.waitForTimeout(2000);
+await p.evaluate(()=>window.__risky.startSolo(3,'normal',{mapId:'world'}));
+await p.waitForTimeout(3500);
+await p.evaluate(()=>window.__risky.board.fit());
+await p.waitForTimeout(800);
+await p.screenshot({path:'/tmp/poly-full.png'});
+await b.close(); console.log('ok');

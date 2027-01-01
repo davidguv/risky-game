@@ -75,12 +75,18 @@ export function generateThematicLand(def, seed = 1) {
     const j = Math.floor(rnd() * (k + 1));
     [orden[k], orden[j]] = [orden[j], orden[k]];
   }
+  // Los mapas se generan ALTOS, no anchos. La pantalla del móvil es vertical y girar un mapa para
+  // que quepa lo deja de lado (ilegible), así que la forma hay que conseguirla al generarlo.
+  // En la proyección isométrica la pantalla vale (x-y, x+y): para salir alto y estrecho los
+  // núcleos van en DIAGONAL (x≈y), que da poca anchura y mucho recorrido vertical.
   for (let m = 0; m < masas; m++) {
     const t = masas === 1 ? 0.5 : m / (masas - 1);
+    const base = 0.13 + t * 0.74;
+    const desvio = (rnd() - 0.5) * 0.14; // pequeña variación lateral para que no sea una línea
     cores.push({
-      x: 0.14 + t * 0.72 + (rnd() - 0.5) * 0.08,
-      y: 0.34 + rnd() * 0.32,
-      r: (masas <= 2 ? 0.34 : masas === 3 ? 0.29 : 0.25) + rnd() * 0.05,
+      x: Math.min(0.92, Math.max(0.08, base + desvio)),
+      y: Math.min(0.92, Math.max(0.08, base - desvio)),
+      r: (masas <= 2 ? 0.30 : masas === 3 ? 0.26 : 0.22) + rnd() * 0.05,
     });
   }
 

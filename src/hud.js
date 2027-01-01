@@ -140,8 +140,10 @@ export class Hud {
     this.netEl.classList.toggle('on', connected);
     this.netEl.classList.toggle('solo', !!info.solo);
     const dot = connected || info.solo ? '●' : '○';
-    const people = info.solo ? '1 jugador' : `${Math.max(onlinePlayers, online)}/${total} en línea`;
-    this.netEl.innerHTML = `<b>${dot}</b> ${people}${routeLabel ? ' · ' + routeLabel : ''}`;
+    // Texto corto: el marcador ya ocupa toda la fila. La ruta y el estado completo, en el
+    // tooltip, para no robar ancho a los datos de la partida.
+    const people = info.solo ? '1' : `${Math.max(onlinePlayers, online)}/${total}`;
+    this.netEl.innerHTML = `<b>${dot}</b>${people}`;
     this.netEl.title = `${label}${routeLabel ? ' · ' + routeLabel : ''}`;
   }
 
