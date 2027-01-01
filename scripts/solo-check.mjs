@@ -4,7 +4,7 @@ const p = await b.newPage({ viewport: { width: 340, height: 640 } });
 const L = [];
 p.on('console', (m) => { if (m.type() === 'error') L.push(m.text().slice(0, 160)); });
 p.on('pageerror', (e) => L.push('ERR ' + e.message));
-await p.goto('http://10.60.31.250:8097/', { waitUntil: 'domcontentloaded' });
+await p.goto('https://davidguv.github.io/risky-game/', { waitUntil: 'domcontentloaded' });
 await p.waitForTimeout(2500);
 await p.fill('#scene-root .card input.input', 'David');
 await p.click('#scene-root .card .btn.good.big');

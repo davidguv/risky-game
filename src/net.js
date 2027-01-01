@@ -6,7 +6,7 @@
 import * as Y from 'yjs';
 
 export const PEER_PREFIX = 'risky';
-export const APP_VERSION = '__BUILD__';
+export const APP_VERSION = __BUILD__;
 
 export function randomCode(n = 5) {
   // sin letras que se confunden al dictar por teléfono (i, l, o, 0, 1)

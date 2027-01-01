@@ -1,17 +1,72 @@
-/* Tablero isométrico con PixiJS, estética Chesstopia:
-   mar en rombos animados, isla de tierra low-poly con cara lateral y espuma,
-   territorios coloreados por dueño, fichas con número y arbolitos. */
-import { Application, Container, Graphics, Sprite, Text, TextStyle, Texture, Assets } from 'pixi.js';
-import { LAND, MAP_W, MAP_H } from './world-map.js';
-import { TERR_POS } from './terr-pos.js';
-import { CONTINENTS, CONTINENT_TERRITORIES, neighbors, territoryName } from './board.js';
+/* Tablero isométrico con PixiJS, con la técnica de Chesstopia: cada casilla es un rombo con canto
+   de tierra, el agua va en rombos debajo y los territorios se colorean por dueño. */
+import { Application, Container, Graphics, Text, TextStyle } from 'pixi.js';
+import { GRID, TILE_W, TILE_H, TILE_DEPTH, toScreen, generateIsland, regionNeighbors, mulberry32 } from './island.js';
 import { COLORS } from './rules.js';
-import { PALETTE, CONTINENT_TINT, shade, alpha } from './palette.js';
-import { parseLandPath, inRing, coastDistance } from './land.js';
-import { TILE_DEPTH, fromIso } from './iso.js';
-import { iconUrl } from './icons.js';
 
-const RING_D = 22; // grosor del rombo de tierra sobre el mar
+const HW = TILE_W / 2;
+const HH = TILE_H / 2;
+
+/* Paletas de Chesstopia (meadow primero): colores planos y saturados, luz desde la izquierda. */
+const PALETTES = {
+  meadow: { grass: 0x95dc5e, forest: 0x7cc64e, mountain: 0xa7d36c, side: [0xb7834f, 0x8f6237], shallow: 0x6fd6f5, deep: 0x2f92d6 },
+  desert: { grass: 0xf2d58e, forest: 0xe9c87c, mountain: 0xe8c27e, side: [0xd9a86a, 0xb98548], shallow: 0x7fdcef, deep: 0x2f92d6 },
+  jungle: { grass: 0x6bcb4b, forest: 0x55b53d, mountain: 0x7fbf55, side: [0xa0703f, 0x7d522b], shallow: 0x62d3d8, deep: 0x2a8ccf },
+  stone: { grass: 0xb4cc86, forest: 0x9fbb70, mountain: 0xbdc6a2, side: [0x9c8f80, 0x7b6f62], shallow: 0x74cfe8, deep: 0x2d88c9 },
+  isles: { grass: 0x8fe39a, forest: 0x77d488, mountain: 0xa6da8a, side: [0xead8a8, 0xcfb780], shallow: 0x5fe0e6, deep: 0x2697d8 },
+  snow: { grass: 0xeef5fa, forest: 0xe1ecf4, mountain: 0xe8f0f6, side: [0xb9cfe0, 0x93b2cb], shallow: 0xa9e3f5, deep: 0x3a8fcc },
+};
+
+function shade(color, f) {
+  const r = Math.min(255, Math.max(0, Math.round(((color >> 16) & 255) * f)));
+  const g = Math.min(255, Math.max(0, Math.round(((color >> 8) & 255) * f)));
+  const b = Math.min(255, Math.max(0, Math.round((color & 255) * f)));
+  return (r << 16) | (g << 8) | b;
+}
+const diamond = (cx, cy, w = TILE_W, h = TILE_H) => [cx, cy - h / 2, cx + w / 2, cy, cx, cy + h / 2, cx - w / 2, cy];
+
+/** Una casilla de tierra con su canto (la receta exacta de Chesstopia). */
+function drawLandTile(g, p, pal, type, variant) {
+  const cx = p.x;
+  const cy = p.y;
+  const D = TILE_DEPTH;
+  const top = shade(type === 'grass' ? pal.grass : type === 'forest' ? pal.forest : pal.mountain, 0.95 + variant * 0.1);
+  // caras laterales: izquierda clara, derecha en sombra, con zócalo oscuro
+  g.poly([cx - HW, cy, cx, cy + HH, cx, cy + HH + D, cx - HW, cy + D]).fill(pal.side[0]);
+  g.poly([cx, cy + HH, cx + HW, cy, cx + HW, cy + D, cx, cy + HH + D]).fill(pal.side[1]);
+  g.poly([cx - HW, cy + D - 4, cx, cy + HH + D - 4, cx, cy + HH + D, cx - HW, cy + D]).fill(shade(pal.side[0], 0.82));
+  g.poly([cx, cy + HH + D - 4, cx + HW, cy + D - 4, cx + HW, cy + D, cx, cy + HH + D]).fill(shade(pal.side[1], 0.82));
+  // franja de césped que baja por las caras
+  g.poly([cx - HW, cy, cx, cy + HH, cx, cy + HH + 5, cx - HW, cy + 5]).fill(shade(top, 0.8));
+  g.poly([cx, cy + HH, cx + HW, cy, cx + HW, cy + 5, cx, cy + HH + 5]).fill(shade(top, 0.66));
+  g.poly(diamond(cx, cy)).fill(top);
+}
+
+function drawWaterTile(g, p, pal, shallow, variant) {
+  g.poly(diamond(p.x, p.y + 8)).fill(shallow ? shade(pal.shallow, 0.97 + variant * 0.06) : shade(pal.deep, 0.95 + variant * 0.1));
+}
+
+function drawFoam(g, p, sides) {
+  const y = p.y + 8;
+  const T = [p.x, y - HH];
+  const R = [p.x + HW, y];
+  const B = [p.x, y + HH];
+  const L = [p.x - HW, y];
+  const edges = [
+    [T, R],
+    [R, B],
+    [B, L],
+    [L, T],
+  ];
+  edges.forEach(([a, b], i) => {
+    if (!sides[i]) return;
+    const mx = (a[0] + b[0]) / 2;
+    const my = (a[1] + b[1]) / 2;
+    const ix = (p.x - mx) * 0.16;
+    const iy = (y - my) * 0.16;
+    g.moveTo(a[0] + ix, a[1] + iy).lineTo(b[0] + ix, b[1] + iy).stroke({ width: 3, color: 0xffffff, alpha: 0.5, cap: 'round' });
+  });
+}
 
 export class Board {
   constructor(host) {
@@ -23,34 +78,32 @@ export class Board {
     this.onBackgroundTap = null;
     this.state = null;
     this.me = null;
-    this.cam = { x: 0, y: 0, zoom: 0.55 };
+    this.cam = { x: 0, y: 0, zoom: 1 };
     this.drag = null;
     this.pinch = null;
+    this.pointers = new Map();
   }
 
   async mount() {
     await this.app.init({
-      backgroundAlpha: 0,
+      background: '#2f92d6',
       antialias: true,
-      resolution: Math.min(2.5, window.devicePixelRatio || 1),
+      resolution: Math.min(2, window.devicePixelRatio || 1),
       autoDensity: true,
       resizeTo: this.host,
-      powerPreference: 'high-performance',
+      preference: 'webgl',
     });
+    this.app.ticker.maxFPS = 40;
     this.host.appendChild(this.app.canvas);
     this.app.canvas.style.touchAction = 'none';
     this.world = new Container();
     this.app.stage.addChild(this.world);
-    this.seaLayer = new Container();
-    this.landLayer = new Container();
-    this.terLayer = new Container();
-    this.decoLayer = new Container();
-    this.edgeLayer = new Container();
-    this.unitLayer = new Container();
-    this.labelLayer = new Container();
-    this.fxLayer = new Container();
-    this.world.addChild(this.seaLayer, this.landLayer, this.terLayer, this.decoLayer, this.edgeLayer, this.unitLayer, this.labelLayer, this.fxLayer);
-    this.buildStatic();
+    this.terrain = new Container();
+    this.marks = new Container();
+    this.units = new Container();
+    this.labels = new Container();
+    this.world.addChild(this.terrain, this.marks, this.units, this.labels);
+    this.buildWorld(Math.floor(Math.random() * 2 ** 31));
     this.bindInput();
     this.ready = true;
     this.resize();
@@ -59,209 +112,97 @@ export class Board {
     return this;
   }
 
-  /* ------------------------------------------------------------ geometría */
-  /** mundo (0..1000,0..500) → pantalla isométrica dentro del mundo de Pixi */
-  project(wx, wy) {
-    const u = wx * 2;
-    const v = wy * 2;
-    return { x: (u - v) * 0.48, y: (u + v) * 0.24 };
-  }
+  /** Genera una isla nueva y pinta el terreno estático (una sola vez). */
+  buildWorld(seed) {
+    this.terrain.removeChildren().forEach((c) => c.destroy());
+    this.marks.removeChildren().forEach((c) => c.destroy());
+    const w = generateIsland(seed, 42);
+    this.worldData = w;
+    this.adjacent = regionNeighbors(w.territories);
+    // mapas rápidos
+    this.regionOfCell = new Int16Array(w.tiles.length).fill(-1);
+    w.territories.forEach((t, r) => t.cells.forEach((c) => (this.regionOfCell[c] = r)));
+    this.territories = w.territories;
 
-  unproject(px, py) {
-    const a = px / 0.48;
-    const b = py / 0.24;
-    const u = (a + b) / 2;
-    const v = (b - a) / 2;
-    return { x: u / 2, y: v / 2 };
-  }
-
-  buildStatic() {
-    while (this.seaLayer.children.length) this.seaLayer.removeChildAt(0);
-    while (this.landLayer.children.length) this.landLayer.removeChildAt(0);
-
-    // Mar: rectángulo con degradado en rombos (más oscuro en las esquinas)
-    const sea = new Graphics();
-    const corners = [this.project(-60, -30), this.project(MAP_W + 60, -30), this.project(MAP_W + 60, MAP_H + 30), this.project(-60, MAP_H + 30)];
-    sea.poly(corners.flatMap((c) => [c.x, c.y])).fill(PALETTE.seaDeep);
-    const inner = [this.project(-20, 10), this.project(MAP_W + 20, 10), this.project(MAP_W + 20, MAP_H - 4), this.project(-20, MAP_H - 4)];
-    sea.poly(inner.flatMap((c) => [c.x, c.y])).fill(PALETTE.sea);
-    this.seaLayer.addChild(sea);
-
-    // olas decorativas
-    this.waves = [];
-    for (let i = 0; i < 90; i++) {
-      const wx = (i * 137.5) % MAP_W;
-      const wy = ((i * 71.3) % MAP_H) * 0.92 + 6;
-      const p = this.project(wx, wy);
-      const g = new Graphics();
-      g.moveTo(-12, 0).quadraticCurveTo(-6, -4, 0, 0).quadraticCurveTo(6, 4, 12, 0).stroke({ width: 2, color: 0xffffff, alpha: 0.22 });
-      g.position.set(p.x, p.y);
-      g.phase = Math.random() * Math.PI * 2;
-      this.seaLayer.addChild(g);
-      this.waves.push(g);
-    }
-
-    // Isla: misma silueta de Natural Earth que el resto del proyecto
-    this.rings = parseLandPath(LAND);
-    this.landGraphics = [];
-    for (const ring of this.rings) {
-      const pts = ring.map(([x, y]) => this.project(x, y));
-      const screenRing = pts.map((p) => [p.x, p.y]);
-      const g = new Graphics();
-      // cara lateral de la isla (el "grosor" del terreno, como en Chesstopia)
-      const face = new Graphics();
-      face.poly(screenRing.flatMap(([x, y]) => [x, y + TILE_DEPTH])).fill(PALETTE.landDark);
-      this.landLayer.addChild(face);
-      this.islandFaces = this.islandFaces || [];
-      this.islandFaces.push({ face, ring: screenRing });
-      // espuma de costa
-      const foam = new Graphics();
-      foam.poly(screenRing.flatMap(([x, y]) => [x, y + 2])).fill({ color: PALETTE.seaFoam, alpha: 0.55 });
-      this.landLayer.addChild(foam);
-      // tierra con un lavado claro para que el territorio se lea al colorear encima
-      g.poly(screenRing.flatMap(([x, y]) => [x, y])).fill(PALETTE.land);
-      this.landLayer.addChild(g);
-      this.landGraphics.push({ g, ring: screenRing, src: screenRing });
-    }
-
-    // Manchas de terreno por continente (más legibles en móvil que un solo color)
-    const tintLayer = new Graphics();
-    for (const c of Object.keys(CONTINENTS)) {
-      const ids = CONTINENT_TERRITORIES[c];
-      let cx = 0;
-      let cy = 0;
-      for (const id of ids) {
-        cx += TERR_POS[id][0];
-        cy += TERR_POS[id][1];
+    const rnd = mulberry32(seed ^ 0x9e3779b9);
+    const water = new Graphics();
+    const foam = new Graphics();
+    const ground = new Graphics();
+    const deco = new Graphics();
+    const isLand = (x, y) => x >= 0 && y >= 0 && x < GRID && y < GRID && w.tiles[y * GRID + x].type !== 'water';
+    // agua primero, de arriba abajo (orden de profundidad)
+    for (let d = 0; d < GRID * 2; d++)
+      for (let x = 0; x < GRID; x++) {
+        const y = d - x;
+        if (y < 0 || y >= GRID) continue;
+        const t = w.tiles[y * GRID + x];
+        const p = toScreen(x, y);
+        if (t.type === 'water') {
+          let shallow = false;
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (isLand(x + dx, y + dy)) shallow = true;
+          drawWaterTile(water, p, PALETTES.meadow, shallow, rnd());
+          void shallow;
+        }
       }
-      cx /= ids.length;
-      cy /= ids.length;
-      const p = this.project(cx, cy);
-      tintLayer.circle(p.x, p.y, 105).fill({ color: CONTINENT_TINT[c], alpha: 0.13 });
-    }
-    this.landLayer.addChild(tintLayer);
+    // tierra después, también en orden de profundidad
+    for (let d = 0; d < GRID * 2; d++)
+      for (let x = 0; x < GRID; x++) {
+        const y = d - x;
+        if (y < 0 || y >= GRID) continue;
+        const t = w.tiles[y * GRID + x];
+        if (t.type === 'water') continue;
+        const p = toScreen(x, y);
+        drawLandTile(ground, p, PALETTES[t.climate], t.type, rnd());
+        // árboles y montañas (en la nieve, pinos oscuros para que no quede un manto plano)
+        const snowy = t.climate === 'snow';
+        if (t.type === 'mountain') mountain(deco, p, snowy);
+        else if (t.type === 'forest') pine(deco, p, 0.9 + rnd() * 0.3, snowy);
+        else if (rnd() > 0.62) tree(deco, p, 0.8 + rnd() * 0.3, snowy);
+      }
+    this.terrain.addChild(water, foam, ground, deco);
+    // espuma en las costas, encima del agua y por debajo de la tierra
+    for (let d = 0; d < GRID * 2; d++)
+      for (let x = 0; x < GRID; x++) {
+        const y = d - x;
+        if (y < 0 || y >= GRID) continue;
+        if (w.tiles[y * GRID + x].type !== 'water') continue;
+        const sides = [isLand(x, y - 1), isLand(x + 1, y), isLand(x, y + 1), isLand(x - 1, y)];
+        if (sides.some(Boolean)) drawFoam(foam, toScreen(x, y), sides);
+      }
 
-    // El mar vuelve encima de las caras laterales: así el canto de la isla nunca se ve cruzando el océano.
-    this.buildSeaMask();
-    this.buildIslandEdge();
-
-    this.buildTerritoryOverlays();
-  }
-
-  /** Redibuja el mar por encima de las caras laterales (reutiliza el mar ya dibujado). */
-  buildSeaMask() {
-    // El mar se redibuja por encima de las caras laterales de la isla, con un agujero para la tierra.
-    // Sin máscara: se pintan los cuatro lados alrededor de la tierra, que es lo que se ve.
-    const sea = new Graphics();
-    const T = this.project(0, -40);
-    const R = this.project(MAP_W + 60, -40);
-    const B = this.project(MAP_W + 60, MAP_H + 40);
-    const L = this.project(0, MAP_H + 40);
-    const band = (a, b) => {
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const nx = -dy;
-      const ny = dx;
-      const len = Math.hypot(nx, ny) || 1;
-      const k = 3000 / len;
-      const o1 = { x: a.x + nx * k, y: a.y + ny * k };
-      const o2 = { x: b.x + nx * k, y: b.y + ny * k };
-      sea.poly([a.x, a.y, b.x, b.y, o2.x, o2.y, o1.x, o1.y]).fill(PALETTE.sea);
-    };
-    // dos pasadas: una hacia fuera en cada sentido, para cubrir cualquier ángulo de cámara
-    for (const [a, b] of [
-      [T, R],
-      [R, B],
-      [B, L],
-      [L, T],
-      [R, T],
-      [B, R],
-      [L, B],
-      [T, L],
-    ])
-      band(a, b);
-    this.seaLayer.addChild(sea);
-    this.seaOverlay = sea;
-  }
-
-  /** Cada territorio: máscara de tierra recortada + cuña de Voronoi a su alrededor. */
-  /** Canto ilustrado de la costa: línea oscura siguiendo el borde de la tierra. */
-  buildIslandEdge() {
-    const edge = new Graphics();
-    for (const ring of this.rings) {
-      const pts = ring.map(([x, y]) => this.project(x, y));
-      if (pts.length < 3) continue;
-      edge.poly(pts.flatMap((p) => [p.x, p.y])).stroke({ width: 4, color: PALETTE.landEdge, alpha: 0.8, join: 'round' });
-    }
-    this.landLayer.addChild(edge);
-    this.islandEdge = edge;
-  }
-
-  buildTerritoryOverlays() {
-    while (this.terLayer.children.length) this.terLayer.removeChildAt(0);
-    this.territories = new Map();
-    const ents = Object.keys(TERR_POS);
-    const pcs = ents.map((id) => {
-      const p = this.project(TERR_POS[id][0], TERR_POS[id][1]);
-      return { id, x: p.x, y: p.y };
+    // tinte por territorio (recta de rombos coloreada por dueño)
+    this.tints = this.territories.map((t) => {
+      const g = new Graphics();
+      for (const cell of t.cells) {
+        const p = toScreen(cell % GRID, Math.floor(cell / GRID));
+        g.poly(diamond(p.x, p.y)).fill(0xffffff);
+      }
+      this.marks.addChild(g);
+      return g;
     });
-    this.territoryPoints = pcs;
-
-    for (const e of pcs) {
-      const cont = new Container();
-      const shadeG = new Graphics();
-      // polígono de Voronoi recortado a un radio de vecindad
-      const cell = voronoiCell(e, pcs);
-      shadeG.poly(cell.flatMap(([x, y]) => [x, y])).fill({ color: 0xffffff, alpha: 0.001 });
-      const tint = new Graphics();
-      tint.poly(cell.flatMap(([x, y]) => [x, y])).fill(0xffffff);
-      tint.alpha = 0.42;
-      const maskG = new Graphics();
-      for (const ring of this.rings) {
-        const pts = ring.map(([x, y]) => this.project(x, y));
-        maskG.poly(pts.flatMap((p) => [p.x, p.y])).fill(0xffffff);
-      }
-      cont.addChild(shadeG, tint, maskG);
-      tint.mask = maskG;
-      this.terLayer.addChild(cont);
-      this.territories.set(e.id, { container: cont, tint, cell, center: e });
-      // marca de selección: propia capa por territorio, encima del tinte
-      const ring = new Graphics();
-      this.terLayer.addChild(ring);
-      this.territories.get(e.id).ring = ring;
-    }
-
-    // etiquetas de continente (bonus) y decoración
-    while (this.decoLayer.children.length) this.decoLayer.removeChildAt(0);
-    this.buildDecorations();
-  }
-
-  buildDecorations() {
-    for (const e of this.territoryPoints) {
-      const items = decorationsFor(e.id);
-      for (const it of items) {
-        const g = new Graphics();
-        drawDeco(g, it);
-        g.position.set(e.x + it.dx, e.y + it.dy);
-        this.decoLayer.addChild(g);
-      }
-    }
+    // junta cada tinte por debajo de las etiquetas
+    this.marks.removeChildren().forEach((c) => this.marks.addChild(c));
+    // selección
+    this.selRing = new Graphics();
+    this.marks.addChild(this.selRing);
+    this.units.removeChildren().forEach((c) => c.destroy());
   }
 
   /* ------------------------------------------------------------ estado */
-  setState(state, myId) {
-    const phaseChanged = this.state?.phase !== state.phase;
-    this.state = state;
-    this.me = myId;
-    if (phaseChanged) this.labelsPainted = false;
-    this.paintTerritories();
-    this.paintUnits();
-    this.paintEdges();
+  centerOf(r) {
+    const t = this.territories[r];
+    return toScreen(t.cx, t.cy);
   }
 
-  territoryKey(t) {
-    for (const [id, v] of this.territories) if (v === t) return id;
-    return null;
+  regionOf(territoryId) {
+    return this.territories.findIndex((t) => t.id === territoryId);
+  }
+
+  setState(state, myId) {
+    this.state = state;
+    this.me = myId;
+    this.paintTerritories();
+    this.paintUnits();
   }
 
   ownerColor(ownerId) {
@@ -270,122 +211,71 @@ export class Board {
     return COLORS.find((c) => c.id === p.color) ?? COLORS[0];
   }
 
-  colorFor(id) {
-    const t = this.state?.territories?.[id];
-    if (t?.owner) return this.ownerColor(t.owner).fill;
-    return CONTINENT_TINT[this.state?.territories?.[id]?.continent ?? 'NA'] ?? PALETTE.land;
-  }
-
   paintTerritories() {
     if (!this.state) return;
-    for (const [id, t] of this.territories) {
-      const st = this.state.territories[id];
-      let col = PALETTE.land;
-      if (st?.owner) {
-        const oc = this.ownerColor(st.owner);
-        col = oc ? oc.fill : PALETTE.land;
-      } else {
-        const cont = territoryOwnerless[id] ?? nearestContinent(id);
-        col = CONTINENT_TINT[cont];
-      }
-      t.tint.tint = col;
-      const sel = this.selector === id;
-      t.tint.alpha = sel ? 0.8 : 0.5;
-    }
-    for (const [, t] of this.territories) {
-      if (!t.ring) continue;
-      if (this.selector === this.territoryKey(t)) {
-        t.ring.clear();
-        const c = t.center;
-        t.ring.poly([c.x, c.y - 34, c.x + 40, c.y + 6, c.x, c.y + 46, c.x - 40, c.y + 6]).stroke({ width: 5, color: 0xffffff, alpha: 0.95, join: 'round' });
-        t.ring.poly([c.x, c.y - 34, c.x + 40, c.y + 6, c.x, c.y + 46, c.x - 40, c.y + 6]).stroke({ width: 2.5, color: 0x1a202c, alpha: 0.5, join: 'round' });
-        t.ring.alpha = 1;
-      } else t.ring.alpha = 0;
-    }
-    if (!this.labelsPainted) {
-      this.paintLabels();
-      this.labelsPainted = true;
-    }
-  }
-
-  paintEdges() {
-    // Solo se dibujan las conexiones entre territorios del MISMO dueño: así se ve cada imperio
-    // como una masa y no aparecen líneas cruzando océanos entre continentes distintos.
-    if (this.edgeGraphics) {
-      this.edgeGraphics.destroy();
-      this.edgeGraphics = null;
-    }
-    if (!this.state) return;
-    const g = new Graphics();
-    const seen = new Set();
-    for (const [a] of this.territories) {
-      for (const b of neighbors(a)) {
-        const key = [a, b].sort().join('|');
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const ta = this.state.territories[a];
-        const tb = this.state.territories[b];
-        if (!ta?.owner || ta.owner !== tb?.owner) continue;
-        const A = this.territories.get(a).center;
-        const B = this.territories.get(b).center;
-        const oc = this.ownerColor(ta.owner);
-        g.moveTo(A.x, A.y).lineTo(B.x, B.y).stroke({ width: 3, color: oc?.dark ?? 0x000000, alpha: 0.55 });
+    this.territories.forEach((t, r) => {
+      const st = this.state.territories[t.id];
+      const oc = st?.owner ? this.ownerColor(st.owner) : null;
+      const g = this.tints[r];
+      g.alpha = st?.owner ? 0.62 : 0.0;
+      g.tint = oc ? oc.fill : 0x8fb34a;
+    });
+    // selección: marco rombo sobre la zona
+    this.selRing.clear();
+    if (this.selector !== null && this.selector !== undefined) {
+      const t = this.territories[this.selector];
+      for (const cell of t.cells) {
+        const p = toScreen(cell % GRID, Math.floor(cell / GRID));
+        this.selRing.poly(diamond(p.x, p.y)).stroke({ width: 4, color: 0xffffff, alpha: 0.9 });
       }
     }
-    this.edgeLayer.addChild(g);
-    this.edgeGraphics = g;
+    this.paintLabels();
   }
 
   paintLabels() {
-    // nombre + continente bajo cada capital
-    if (this.labelLayer.children.length) this.labelLayer.removeChildAt(0);
-    if (!this.terLatest) this.terLatest = [];
-    for (const t of this.terLatest) t.destroy?.();
-    if (this.state?.phase === 'lobby' && !this.showNames) return;
-    for (const [id, ter] of this.territories) {
-      const txt = new Text({
-        text: territoryName(id),
-        style: new TextStyle({ fontFamily: 'Nunito, system-ui, sans-serif', fontSize: 10, fontWeight: '700', fill: '#ffffff', stroke: { color: '#1a202c', width: 3 }, align: 'center' }),
-      });
+    this.labels.removeChildren().forEach((c) => c.destroy());
+    const s = this.state;
+    if (!s || s.phase === 'lobby') return;
+    for (const t of this.territories) {
+      const st = s.territories[t.id];
+      if (!st?.owner) continue;
+      const p = this.centerOf(this.territories.indexOf(t));
+      const oc = this.ownerColor(st.owner);
+      const txt = new Text({ text: t.name ?? String(st.troops), style: new TextStyle({ fontSize: 11, fontFamily: 'Baloo 2, system-ui', fontWeight: '800', fill: '#ffffff', stroke: { color: oc?.dark ?? '#1a202c', width: 3 } }) });
       txt.anchor.set(0.5);
-      txt.alpha = 0.85;
-      txt.position.set(ter.center.x, ter.center.y + 18);
+      txt.position.set(p.x, p.y - 14);
       txt.resolution = 2;
-      this.labelLayer.addChild(txt);
-      this.terLatest.push(txt);
+      this.labels.addChild(txt);
     }
   }
 
   paintUnits() {
-    while (this.unitLayer.children.length) this.unitLayer.removeChildAt(0);
+    this.units.removeChildren().forEach((c) => c.destroy());
     if (!this.state) return;
-    for (const [id, ter] of this.territories) {
-      const st = this.state.territories[id];
-      if (!st?.owner || st.troops <= 0) continue;
+    this.unitsCreated = 0;
+    this.territories.forEach((t, r) => {
+      const st = this.state.territories[t.id];
+      if (!st?.owner || st.troops <= 0) return;
+      const p = this.centerOf(r);
       const oc = this.ownerColor(st.owner);
-      const c = ter.center;
       const u = new Container();
-      u.position.set(c.x, c.y);
       const shadow = new Graphics();
-      shadow.ellipse(0, 9, 15, 6).fill({ color: 0x0b1a2a, alpha: 0.18 });
+      shadow.ellipse(0, 13, 18, 7).fill({ color: 0x0b1a2a, alpha: 0.2 });
       const flag = new Graphics();
-      // ficha: banderín con el color del ejército y el número dentro
-      flag.poly([-15, -4, 15, -4, 13, -22, -13, -22]).fill(oc.dark);
-      flag.poly([-15, -4, 15, -4, 13, -22, -13, -22]).stroke({ width: 2.5, color: oc.light, alpha: 0.9 });
-      flag.poly([-13, -22, 13, -22, 13, -18, -13, -18]).fill(oc.light);
-      flag.rect(-1.6, -30, 3.2, 9).fill('#5a3a1d');
-      flag.circle(0, -31, 3.4).fill('#f6c92e');
-      const txt = new Text({
-        text: String(st.troops),
-        style: new TextStyle({ fontFamily: 'Nunito, system-ui, sans-serif', fontSize: 13, fontWeight: '800', fill: '#ffffff', stroke: { color: oc.dark, width: 2.5 } }),
-      });
+      flag.poly([-16, -2, 16, -2, 14, -26, -14, -26]).fill(oc.dark);
+      flag.poly([-16, -2, 16, -2, 14, -26, -14, -26]).stroke({ width: 3, color: oc.light });
+      flag.poly([-14, -26, 14, -26, 14, -21, -14, -21]).fill(oc.light);
+      flag.rect(-1.8, -36, 3.6, 11).fill('#5a3a1d');
+      flag.circle(0, -37, 3.8).fill(0xf6c92e);
+      const txt = new Text({ text: String(st.troops), style: new TextStyle({ fontSize: 15, fontFamily: 'Baloo 2, system-ui', fontWeight: '800', fill: '#ffffff', stroke: { color: oc.dark, width: 3 } }) });
       txt.anchor.set(0.5);
-      txt.position.set(0, -13);
+      txt.position.set(0, -15);
       txt.resolution = 2;
       u.addChild(shadow, flag, txt);
-      u.scale.set(0.92);
-      this.unitLayer.addChild(u);
-    }
+      u.position.set(p.x, p.y);
+      u.scale.set(0.95);
+      this.units.addChild(u);
+    });
   }
 
   /* ------------------------------------------------------------ interacción */
@@ -395,11 +285,9 @@ export class Board {
       const r = canvas.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
-    let lastTap = 0;
     canvas.addEventListener('pointerdown', (e) => {
       canvas.setPointerCapture?.(e.pointerId);
-      if (this.pointers?.length) this.pointers.set(e.pointerId, pt(e));
-      else this.pointers = new Map([[e.pointerId, pt(e)]]);
+      this.pointers.set(e.pointerId, pt(e));
       if (this.pointers.size === 2) {
         const [a, b] = [...this.pointers.values()];
         this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), zoom: this.cam.zoom };
@@ -409,14 +297,13 @@ export class Board {
       }
     });
     canvas.addEventListener('pointermove', (e) => {
-      if (!this.pointers?.has(e.pointerId)) return;
+      if (!this.pointers.has(e.pointerId)) return;
       const p = pt(e);
       this.pointers.set(e.pointerId, p);
       if (this.pinch && this.pointers.size === 2) {
         const [a, b] = [...this.pointers.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y);
-        const z = clamp(this.pinch.zoom * (d / this.pinch.d), this.minZoom, this.maxZoom);
-        this.zoomToScreen(z, (a.x + b.x) / 2, (a.y + b.y) / 2);
+        this.zoomAt(clamp(this.pinch.zoom * (d / this.pinch.d), this.minZoom, this.maxZoom), (a.x + b.x) / 2, (a.y + b.y) / 2);
         return;
       }
       if (this.drag) {
@@ -425,111 +312,61 @@ export class Board {
         this.drag.moved = Math.max(this.drag.moved, Math.hypot(dx, dy));
         this.cam.x = this.drag.camX + dx;
         this.cam.y = this.drag.camY + dy;
-        this.clampCam();
       }
     });
     const up = (e) => {
-      if (!this.pointers) return;
       this.pointers.delete(e.pointerId);
       if (this.pointers.size === 0) this.pinch = null;
-      if (this.pointers.size === 1) {
-        const [a] = [...this.pointers.values()];
-        this.drag = { ...a, camX: this.cam.x, camY: this.cam.y, moved: 99 };
-        return;
-      }
-      if (this.drag && this.drag.moved < 8) {
-        const now = performance.now();
-        if (now - lastTap < 320) {
-          this.zoomToScreen(this.cam.zoom * 1.7, e.offsetX, e.offsetY);
-          lastTap = 0;
-        } else {
-          this.tap(pt(e));
-          lastTap = now;
-        }
-      }
+      if (this.drag && this.drag.moved < 8) this.tap(pt(e));
       this.drag = null;
     };
     canvas.addEventListener('pointerup', up);
     canvas.addEventListener('pointercancel', (e) => {
-      this.pointers?.delete(e.pointerId);
+      this.pointers.delete(e.pointerId);
       this.drag = null;
     });
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const k = Math.exp(-e.deltaY * 0.0015);
-      this.zoomToScreen(clamp(this.cam.zoom * k, this.minZoom, this.maxZoom), e.offsetX, e.offsetY);
+      this.zoomAt(clamp(this.cam.zoom * Math.exp(-e.deltaY * 0.0015), this.minZoom, this.maxZoom), e.offsetX, e.offsetY);
     }, { passive: false });
   }
 
+  screenToTile(sx, sy) {
+    const x = (sx - this.cam.x) / this.cam.zoom;
+    const y = (sy - this.cam.y) / this.cam.zoom;
+    const a = x / HW;
+    const b = y / HH;
+    return { x: Math.round((a + b) / 2), y: Math.round((b - a) / 2) };
+  }
+
+  regionAt(sx, sy) {
+    // busca en un pequeño vecindario de casillas (el redondeo del rombo puede caer al lado)
+    const t = this.screenToTile(sx, sy);
+    for (let r = 0; r < 3; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const x = t.x + dx;
+          const y = t.y + dy;
+          if (x < 0 || y < 0 || x >= GRID || y >= GRID) continue;
+          const reg = this.regionOfCell[y * GRID + x];
+          if (reg >= 0) return reg;
+        }
+      }
+    }
+    return null;
+  }
+
   tap(p) {
-    const world = this.screenToWorld(p.x, p.y);
-    const id = this.nearestTerritory(world.x, world.y);
-    if (id) this.onTerritoryTap?.(id);
+    const r = this.regionAt(p.x, p.y);
+    if (r !== null) this.onTerritoryTap?.(r);
     else this.onBackgroundTap?.();
   }
 
-  screenToWorld(sx, sy) {
-    const x = (sx - this.cam.x) / this.cam.zoom;
-    const y = (sy - this.cam.y) / this.cam.zoom;
-    const r = this.unproject(x, y);
-    return r;
-  }
-
-  nearestTerritory(wx, wy) {
-    if (!this.territoryPoints.length) return null;
-    let best = null;
-    let bd = Infinity;
-    for (const p of this.territoryPoints) {
-      const rp = TERR_POS[p.id];
-      const d = (rp[0] - wx) ** 2 + (rp[1] - wy) ** 2;
-      if (d < bd) {
-        bd = d;
-        best = p.id;
-      }
-    }
-    return best;
-  }
-
-  zoomToScreen(z, sx, sy) {
-    const before = this.screenToWorld(sx, sy);
+  zoomAt(z, sx, sy) {
+    const before = { x: (sx - this.cam.x) / this.cam.zoom, y: (sy - this.cam.y) / this.cam.zoom };
     this.cam.zoom = z;
-    const p = this.project(before.x, before.y);
-    this.cam.x = sx - p.x * z;
-    this.cam.y = sy - p.y * z;
-    this.clampCam();
-  }
-
-  clampCam() {
-    const w = this.host.clientWidth;
-    const h = this.host.clientHeight;
-    const z = this.cam.zoom;
-    // dejar siempre algo de mapa en pantalla
-    const minX = -2600 * z;
-    const maxX = w + 600 * z;
-    this.cam.x = clamp(this.cam.x, minX - 1200, maxX);
-    this.cam.y = clamp(this.cam.y, -2400 * z, h + 1200 * z);
-    void z;
-  }
-
-  resize() {
-    if (!this.ready) return;
-    const w = this.host.clientWidth || 800;
-    const h = this.host.clientHeight || 600;
-    this.minZoom = Math.max(0.32, Math.min(w / 1500, h / 1100));
-    this.maxZoom = 2.4;
-    this.cam.zoom = Math.max(this.cam.zoom, this.minZoom);
-    // encuadre inicial: centrar la masa de tierra proyectada
-    if (!this.didFit) {
-      const a = this.project(120, -40);
-      const b = this.project(MAP_W - 60, MAP_H + 10);
-      const cx = (a.x + b.x) / 2;
-      const cy = (a.y + b.y) / 2;
-      const zoom = Math.min(w / (b.x - a.x), h / (b.y - a.y)) * 1.02;
-      this.cam.zoom = clamp(zoom, this.minZoom, 0.95);
-      this.cam.x = w / 2 - cx * this.cam.zoom;
-      this.cam.y = h / 2 - cy * this.cam.zoom;
-      this.didFit = true;
-    }
+    this.cam.x = sx - before.x * z;
+    this.cam.y = sy - before.y * z;
   }
 
   fit() {
@@ -537,32 +374,37 @@ export class Board {
     this.resize();
   }
 
-  /** Centra el mapa en un territorio con animación corta. */
-  focus(id) {
-    const p = this.territories.get(id);
-    if (!p) return;
-    const w = this.host.clientWidth;
-    const h = this.host.clientHeight;
-    const z = Math.max(this.cam.zoom, 0.75);
-    this.animCam = { x: w / 2 - p.center.x * z, y: h / 2 - p.center.y * z, zoom: z, t: 0 };
+  resize() {
+    if (!this.ready) return;
+    const w = this.host.clientWidth || 800;
+    const h = this.host.clientHeight || 600;
+    // encuadre sobre la tierra real, no sobre la rejilla completa (si no, sobra océano)
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const t of this.territories) {
+      for (const cell of t.cells) {
+        const p = toScreen(cell % GRID, Math.floor(cell / GRID));
+        minX = Math.min(minX, p.x - HW);
+        maxX = Math.max(maxX, p.x + HW);
+        minY = Math.min(minY, p.y - HH);
+        maxY = Math.max(maxY, p.y + HH + TILE_DEPTH);
+      }
+    }
+    const spanX = maxX - minX;
+    const spanY = maxY - minY;
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const fitZoom = Math.min(w / (spanX * 0.96), (h - 40) / (spanY * 1.0));
+    this.minZoom = fitZoom * 0.8;
+    this.maxZoom = 2.8;
+    if (!this.didFit) {
+      this.cam.zoom = fitZoom;
+      this.cam.x = w / 2 - cx * this.cam.zoom;
+      this.cam.y = h / 2 - cy * this.cam.zoom;
+      this.didFit = true;
+    }
   }
 
-  tick(dt) {
-    const t = performance.now() / 1000;
-    for (const w of this.waves) w.y += Math.sin(t * 1.3 + w.phase) * 0.02;
-    if (this.animCam) {
-      const a = this.animCam;
-      a.t += dt * 0.08;
-      const k = Math.min(1, a.t);
-      const e = 1 - (1 - k) ** 3;
-      const nz = this.cam.zoom + (a.zoom - this.cam.zoom) * e;
-      const nx = this.cam.x + (a.x - this.cam.x) * e;
-      const ny = this.cam.y + (a.y - this.cam.y) * e;
-      this.cam.zoom = nz;
-      this.cam.x = nx;
-      this.cam.y = ny;
-      if (k >= 1) this.animCam = null;
-    }
+  tick() {
     this.world.scale.set(this.cam.zoom);
     this.world.position.set(this.cam.x, this.cam.y);
   }
@@ -570,112 +412,37 @@ export class Board {
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-const territoryOwnerless = {};
-
-function nearestContinent(id) {
-  const cont = CONTINENT_TERRITORIES;
-  let best = 'NA';
-  let bd = Infinity;
-  const p = TERR_POS[id];
-  for (const c of Object.keys(cont)) {
-    const cx = cont[c].reduce((s, x) => s + TERR_POS[x][0], 0) / cont[c].length;
-    const cy = cont[c].reduce((s, x) => s + TERR_POS[x][1], 0) / cont[c].length;
-    const d = (cx - p[0]) ** 2 + (cy - p[1]) ** 2;
-    if (d < bd) {
-      bd = d;
-      best = c;
-    }
-  }
-  return best;
-}
-
-/** Celdas de Voronoi recortadas a un radio máximo (para no tapar el mundo entero). */
-function voronoiCell(pt, pts, maxR = 92) {
-  // empezamos con un hexágono grande alrededor del punto y lo recortamos con cada mediatriz
-  const cell = [];
-  for (let i = 0; i < 18; i++) {
-    const a = (i / 18) * Math.PI * 2;
-    cell.push([pt.x + Math.cos(a) * maxR * 1.6, pt.y + Math.sin(a) * maxR * 1.6]);
-  }
-  for (const q of pts) {
-    if (q === pt) continue;
-    const mx = (pt.x + q.x) / 2;
-    const my = (pt.y + q.y) / 2;
-    const nx = q.x - pt.x;
-    const ny = q.y - pt.y;
-    // recorta el polígono al semiplano n·(p-m) <= 0
-    const out = [];
-    for (let i = 0; i < cell.length; i++) {
-      const A = cell[i];
-      const B = cell[(i + 1) % cell.length];
-      const da = nx * (A[0] - mx) + ny * (A[1] - my);
-      const db = nx * (B[0] - mx) + ny * (B[1] - my);
-      if (da <= 0) out.push(A);
-      if ((da <= 0) !== (db <= 0)) {
-        const t = da / (da - db);
-        out.push([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]);
-      }
-    }
-    cell.length = 0;
-    cell.push(...out);
-    if (!cell.length) break;
-  }
-  // limita el radio: intersección con un rombo de radio maxR (forma de casilla iso)
-  const clipped = [];
-  for (let i = 0; i < cell.length; i++) {
-    const A = cell[i];
-    const B = cell[(i + 1) % cell.length];
-    clipped.push(A);
-    const insideA = Math.abs(A[0] - pt.x) + Math.abs(A[1] - pt.y) * 2 <= maxR * 2;
-    if (!insideA) {
-      // empuja el punto hacia el centro
-      const k = maxR / Math.max(1e-3, Math.abs(A[0] - pt.x) + Math.abs(A[1] - pt.y) * 2 / 1);
-      clipped.push([pt.x + (A[0] - pt.x) * Math.min(1, k), pt.y + (A[1] - pt.y) * Math.min(1, k)]);
-    }
-  }
-  return clipped.length > 2 ? clipped : cell;
-}
-
 /* ------------------------------------------------------------ decoración */
-const DECO_CACHE = new Map();
-function decorationsFor(id) {
-  if (DECO_CACHE.has(id)) return DECO_CACHE.get(id);
-  let h = 7;
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
-  const rnd = () => {
-    h = (h * 1103515245 + 12345) & 0x7fffffff;
-    return h / 0x7fffffff;
-  };
-  const items = [];
-  const n = 4 + Math.floor(rnd() * 3);
-  for (let i = 0; i < n; i++) {
-    const a = rnd() * Math.PI * 2;
-    const r = 14 + rnd() * 26;
-    items.push({
-      type: rnd() > 0.72 ? 'mountain' : rnd() > 0.4 ? 'pine' : 'tree',
-      dx: Math.cos(a) * r * 1.4,
-      dy: Math.sin(a) * r * 0.6 - 8,
-      s: 0.7 + rnd() * 0.5,
-    });
+function pine(g, p, s, snowy = false) {
+  const a = snowy ? 0x2b5d4a : 0x2f855a;
+  const b = snowy ? 0x1f4a3b : 0x276749;
+  const c = snowy ? 0x356d58 : 0x38a169;
+  g.rect(p.x - 1.4 * s, p.y - 6 * s, 2.8 * s, 6 * s).fill(0x7b4f2c);
+  g.poly([p.x, p.y - 22 * s, p.x - 8 * s, p.y - 4 * s, p.x, p.y - 4 * s]).fill(a);
+  g.poly([p.x, p.y - 22 * s, p.x + 8 * s, p.y - 4 * s, p.x, p.y - 4 * s]).fill(b);
+  g.poly([p.x, p.y - 27 * s, p.x - 6 * s, p.y - 14 * s, p.x, p.y - 14 * s]).fill(c);
+  if (snowy) {
+    g.poly([p.x, p.y - 27 * s, p.x - 3 * s, p.y - 19 * s, p.x, p.y - 21 * s]).fill(0xffffff);
+    g.poly([p.x, p.y - 27 * s, p.x + 3 * s, p.y - 19 * s, p.x, p.y - 21 * s]).fill(0xdfe9f2);
   }
-  DECO_CACHE.set(id, items);
-  return items;
 }
 
-function drawDeco(g, it) {
-  const s = it.s;
-  if (it.type === 'mountain') {
-    g.poly([-9 * s, 4 * s, 0, -12 * s, 9 * s, 4 * s]).fill('#8d99a6');
-    g.poly([0, -12 * s, 9 * s, 4 * s, 0, 4 * s]).fill('#6b7885');
-    g.poly([-4 * s, -3 * s, 0, -12 * s, 3 * s, -4 * s]).fill('#ffffff');
-  } else if (it.type === 'pine') {
-    g.rect(-1.2 * s, -1 * s, 2.4 * s, 5 * s).fill('#7b4f2c');
-    g.poly([0, -16 * s, -7 * s, -1 * s, 0, -1 * s]).fill('#2f855a');
-    g.poly([0, -16 * s, 7 * s, -1 * s, 0, -1 * s]).fill('#276749');
-  } else {
-    g.rect(-1.2 * s, -3 * s, 2.4 * s, 6 * s).fill('#6b4423');
-    g.circle(-3 * s, -7 * s, 5 * s).fill('#3aa845');
-    g.circle(3 * s, -6 * s, 4.4 * s).fill('#2f8f3a');
-    g.circle(0, -10 * s, 4.6 * s).fill('#4fbb58');
+function tree(g, p, s, snowy = false) {
+  if (snowy) {
+    g.rect(p.x - 1.4 * s, p.y - 5 * s, 2.8 * s, 5 * s).fill(0x6b4423);
+    g.circle(p.x - 4 * s, p.y - 11 * s, 6 * s).fill(0x2b5d4a);
+    g.circle(p.x + 4 * s, p.y - 10 * s, 5 * s).fill(0x1f4a3b);
+    g.circle(p.x, p.y - 15 * s, 5.5 * s).fill(0x356d58);
+    return;
   }
+  g.rect(p.x - 1.4 * s, p.y - 5 * s, 2.8 * s, 5 * s).fill(0x6b4423);
+  g.circle(p.x - 4 * s, p.y - 11 * s, 6 * s).fill(0x3aa845);
+  g.circle(p.x + 4 * s, p.y - 10 * s, 5 * s).fill(0x2f8f3a);
+  g.circle(p.x, p.y - 15 * s, 5.5 * s).fill(0x4fbb58);
+}
+
+function mountain(g, p, snowy = false) {
+  g.poly([p.x - 14, p.y + 5, p.x, p.y - 18, p.x + 14, p.y + 5]).fill(snowy ? 0xc3d3e0 : 0x8d99a6);
+  g.poly([p.x, p.y - 18, p.x + 14, p.y + 5, p.x, p.y + 5]).fill(snowy ? 0x9db0c2 : 0x6b7885);
+  g.poly([p.x - 6, p.y - 4, p.x, p.y - 18, p.x + 5, p.y - 5]).fill(0xffffff);
 }

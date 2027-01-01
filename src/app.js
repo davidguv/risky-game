@@ -19,7 +19,7 @@ import {
   continentsHeld,
   tradeValue,
 } from './rules.js';
-import { CONTINENTS, CONTINENT_TERRITORIES, neighbors, territoryName } from './board.js';
+import { CONTINENTS, CONTINENT_TERRITORIES, neighbors, territoryName, TERRITORY_IDS } from './board.js';
 import { FAVICON, icon } from './icons.js';
 import { h, ico, toast, sheet, dialog, colorOf, dieFace } from './ui.js';
 
@@ -94,7 +94,16 @@ class App {
     if (code) history.replaceState(null, '', location.pathname);
 
     this.board = await new Board(document.getElementById('map-root')).mount();
-    this.board.onTerritoryTap = (id) => this.tapTerritory(id);
+    // El tablero genera zonas (0..41); la lógica usa los 42 territorios del Risk en el orden del mapa.
+    // Traducimos en los dos sentidos para que UI y reglas hablen el mismo idioma.
+    this.territoryIds = TERRITORY_IDS;
+    this.regionToTerritory = (r) => TERRITORY_IDS[r] ?? null;
+    this.territoryToRegion = (id) => TERRITORY_IDS.indexOf(id);
+    this.board.regionToTerritory = this.regionToTerritory;
+    // el tablero dibuja por región: le pasamos su id de territorio
+    const terraces = this.board.territories;
+    terraces.forEach((t, r) => (t.id = TERRITORY_IDS[r]));
+    this.board.onTerritoryTap = (r) => this.tapTerritory(TERRITORY_IDS[r]);
     this.board.onBackgroundTap = () => this.clearSelection();
     this.board.setState(this.state, UID);
 
@@ -135,8 +144,8 @@ class App {
   }
 
   onStarted() {
-    this.lobbyEl?.remove();
-    this.lobbyEl = null;
+    this.clearLobby();
+    this.clearHome();
     this.hud.showGame();
     this.shownWinner = false;
     this.lastRound = 1;
@@ -145,6 +154,8 @@ class App {
 
   /* ------------------------------------------------------------ modo en solitario */
   startSolo(botCount = 2, level = 'normal') {
+    this.clearHome();
+    this.clearLobby();
     this.solo = { bots: [], level };
     this.state = newState('solo' + randomCode(3));
     this.state.id = 0;
@@ -160,6 +171,7 @@ class App {
     this.state.players.unshift({ id: me.id, name: me.name, color: me.color, avatar: me.avatar, hand: [] });
     this.act({ type: 'start', ...dealInitialState(this.state, Math.floor(Math.random() * 2 ** 31)) });
     this.onStarted();
+    this.hud.showGame();
     this.render();
     toast(`Partida en solitario contra ${botCount} ${botCount === 1 ? 'rival' : 'rivales'} (${BOT_LEVELS[level]})`, 'good', 3200);
   }
@@ -385,6 +397,11 @@ class App {
   clearHome() {
     this.homeEl?.remove();
     this.homeEl = null;
+  }
+
+  clearLobby() {
+    this.lobbyEl?.remove();
+    this.lobbyEl = null;
   }
 
   /* ------------------------------------------------------------ red */
