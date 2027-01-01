@@ -22,9 +22,13 @@ import {
 import { CONTINENTS, CONTINENT_TERRITORIES, neighbors, territoryName, TERRITORY_IDS } from './board.js';
 import { FAVICON, icon } from './icons.js';
 import { installTestApi, TEST_MODE } from './testapi.js';
+import { sfx, initSound, setSound, isSoundOn, unlockAudio } from './sound.js';
 import { h, ico, toast, sheet, dialog, colorOf, dieFace, closeTop, hasOverlay } from './ui.js';
 
 document.getElementById('favicon').href = FAVICON;
+initSound();
+// WebAudio necesita un gesto del usuario
+window.addEventListener('pointerdown', () => unlockAudio(), { once: true });
 
 // Cerrar cualquier ventana: ✕ fijo arriba a la derecha y Escape. Siempre hay salida.
 (function installCloseButton() {
@@ -175,6 +179,8 @@ class App {
 
   /** Publica una acción como mía. El anfitrión la añade a su log; el invitado la manda al anfitrión. */
   act(action) {
+    if (action.type === 'reinforce') sfx.reinforce();
+    if (action.type === 'endTurn') sfx.click();
     if (this.solo && !this.myTurn && action.type !== 'chat' && action.type !== 'start') {
       return toast('Espera tu turno', '', 1400);
     }
@@ -303,7 +309,10 @@ class App {
       if (cur && cur.id !== this.lastTurn && this.state.phase !== PHASE.LOBBY) {
         this.lastTurn = cur.id;
         // aviso breve de turno, sin robar la vista: el mapa se queda donde está
-        if (this.myTurn) toast('Tu turno', 'good', 1600);
+        if (this.myTurn) {
+          toast('Tu turno', 'good', 1600);
+          sfx.turn();
+        }
       }
     }
   }
@@ -795,6 +804,7 @@ class App {
       this.selected = id;
       this.mode = 'attack';
       this.hud.setMode('attack');
+      sfx.select();
       this.render();
       return;
     }
@@ -863,7 +873,11 @@ class App {
         this.act({ type: 'attack', from, to, dice: [r.lostDef, r.lostAtk] });
         this.render();
         // conquista = el dueño ha cambiado (el reducer nunca deja el territorio neutro)
-        if (this.state.territories[to].owner === this.myId && before !== this.myId) break;
+        if (this.state.territories[to].owner === this.myId && before !== this.myId) {
+          sfx.conquer();
+          break;
+        }
+        sfx.clash();
         // sin animación (modo rápido) no hace falta ceder el hilo
         if (!window.__riskyFast) await new Promise((res) => setTimeout(res, 120));
       }
@@ -956,6 +970,12 @@ ${territoryName(from)}: ${atk} · ${territoryName(to)}: ${def}`,
       ['cards', 'Mis cartas', () => (sh.close(), this.openCards())],
       ['chat', 'Diálogo', () => (sh.close(), this.openChat())],
       ['gearDark', 'Cómo se juega', () => (sh.close(), this.openHelp())],
+      [isSoundOn() ? 'skull' : 'globe', isSoundOn() ? 'Silenciar sonidos' : 'Activar sonidos', () => {
+        setSound(!isSoundOn());
+        sfx.click();
+        sh.close();
+        toast(isSoundOn() ? 'Sonido activado' : 'Sonido silenciado', '', 1400);
+      }],
     ];
     const sh = sheet('Menú', [
       h('div', { class: 'players-list' }, ...rows.map(([ic, label, fn]) => {
@@ -1082,6 +1102,8 @@ ${territoryName(from)}: ${atk} · ${territoryName(to)}: ${def}`,
 
   showWinner() {
     const s = this.state;
+    if (s.winner === this.myId) sfx.victory();
+    else sfx.defeat();
     const w = s.players.find((p) => p.id === s.winner);
     if (!w) return;
     const c = colorOf(COLORS, w.color);
