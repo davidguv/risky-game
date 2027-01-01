@@ -233,6 +233,20 @@ export class Board {
     this.units.removeChildren().forEach((c) => c.destroy());
   }
 
+  /** Rejilla → punto de PANTALLA (zoom, desplazamiento y giro). Para anclajes y pruebas. */
+  worldToScreenPoint(gx, gy) {
+    const p = toScreen(gx, gy);
+    let x = p.x;
+    let y = p.y;
+    if (this.rotated) {
+      const nx = -y;
+      const ny = x;
+      x = nx;
+      y = ny;
+    }
+    return { x: x * this.cam.zoom + this.cam.x, y: y * this.cam.zoom + this.cam.y };
+  }
+
   /** Proyección rejilla → mundo Pixi (la misma que usa el dibujo). */
   screenOf(gx, gy) {
     return toScreen(gx, gy);
@@ -376,6 +390,7 @@ export class Board {
       const txt = new Text({ text: t.name ?? String(st.troops), style: new TextStyle({ fontSize: 11, fontFamily: 'Baloo 2, system-ui', fontWeight: '800', fill: '#ffffff', stroke: { color: oc?.dark ?? '#1a202c', width: 3 } }) });
       txt.anchor.set(0.5);
       txt.position.set(p.x, p.y - 14);
+      txt.rotation = this.rotated ? -Math.PI / 2 : 0;
       txt.resolution = 2;
       this.labels.addChild(txt);
     }
@@ -497,8 +512,14 @@ export class Board {
   }
 
   screenToTile(sx, sy) {
-    const x = (sx - this.cam.x) / this.cam.zoom;
-    const y = (sy - this.cam.y) / this.cam.zoom;
+    let x = (sx - this.cam.x) / this.cam.zoom;
+    let y = (sy - this.cam.y) / this.cam.zoom;
+    if (this.rotated) {
+      const nx = y;
+      const ny = -x;
+      x = nx;
+      y = ny;
+    }
     const a = x / HW;
     const b = y / HH;
     return { x: Math.round((a + b) / 2), y: Math.round((b - a) / 2) };
@@ -543,39 +564,47 @@ export class Board {
     if (!this.ready) return;
     const w = this.host.clientWidth || 800;
     const h = this.host.clientHeight || 600;
-    // encuadre sobre la tierra real, no sobre la rejilla completa (si no, sobra océano)
+
+    // 1) caja REAL de la tierra en coordenadas de mundo (todas las casillas de todos los territorios)
     const b = this.landBounds();
-    let minX = b.minX, maxX = b.maxX, minY = b.minY, maxY = b.maxY;
-    const spanX = maxX - minX;
-    const spanY = maxY - minY;
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
-    // margen interior + hueco para el HUD superior y la bandeja inferior
-    const padX = 24;
-    const padTop = 96;
-    const padBottom = 120;
-    const availW = Math.max(120, w - padX * 2);
-    const availH = Math.max(120, h - padTop - padBottom);
-    // Si el mapa es mucho más ancho que el hueco (móvil vertical), se prima el ancho y se
-    // encuadra a la altura de la masa central: se juega con zoom y paneo, no con todo diminuto.
-    const byWidth = availW / spanX;
-    const fitZoom = spanX / spanY > (availW / availH) * 1.35
-      ? byWidth * 1.12
-      : Math.min(byWidth, availH / spanY);
-    this.minZoom = byWidth * 0.9;
-    this.maxZoom = 3.2;
+
+    // 2) hueco útil: deja sitio al HUD arriba y a la bandeja abajo
+    const padX = 18;
+    const padTop = 84;
+    const padBottom = 116;
+    const availW = Math.max(100, w - padX * 2);
+    const availH = Math.max(100, h - padTop - padBottom);
+
+    // 3) en pantallas verticales el mundo (2:1 apaisado) se gira 90° para llenar el alto.
+    //    Se mide la caja girada: ancho = alto original, alto = ancho original.
+    // Sin giro: la orientación natural (norte arriba) se lee mejor aunque sobre océano.
+    this.rotated = false;
+    const boxW = this.rotated ? b.h : b.w;
+    const boxH = this.rotated ? b.w : b.h;
+    const fitZoom = Math.min(availW / Math.max(1, boxW), availH / Math.max(1, boxH));
+    this.minZoom = fitZoom * 0.9;
+    this.maxZoom = 3.4;
+
+    // 4) sólo se reencuadra cuando procede: primer montaje o al pulsar «ver todo»
     if (!this.didFit) {
       this.cam.zoom = fitZoom;
-      this.cam.x = w / 2 - cx * this.cam.zoom;
-      // centra en el área libre (entre HUD y bandeja), no en la pantalla completa
-      this.cam.y = padTop + availH / 2 - cy * this.cam.zoom;
+      if (this.rotated) {
+        // al girar 90°, el centro de la tierra se mueve a (-cy, cx)
+        this.cam.x = w / 2 + b.cy * this.cam.zoom;
+        this.cam.y = padTop + availH / 2 - b.cx * this.cam.zoom;
+      } else {
+        this.cam.x = w / 2 - b.cx * this.cam.zoom;
+        this.cam.y = padTop + availH / 2 - b.cy * this.cam.zoom;
+      }
       this.didFit = true;
     }
+    this.fitInfo = { fitZoom, box: b, availW, availH };
   }
 
   tick(dt) {
     this.waterFx?.tick(dt ?? 1);
     this.world.scale.set(this.cam.zoom);
+    this.world.rotation = this.rotated ? Math.PI / 2 : 0;
     this.world.position.set(this.cam.x, this.cam.y);
   }
 }
