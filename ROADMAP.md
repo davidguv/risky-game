@@ -47,3 +47,9 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
   retrocede. Sustituye al combate vectorial cuando el motor de objetos está listo.
 - Tutorial convertido en tira compacta (73 px) que se cierra sola a los 9 s.
 - `scripts/medir-tanda.mjs`: comprueba marcador, tutorial y asalto 3D con MEDIDAS, sin capturas.
+
+## Hecho (tanda 18:31)
+- Menos océano: las costas crecen 2 casillas hacia el mar sin deformar la geografía.
+  Medido: agua global 69,7 % -> 61,8 %, y en pantalla la tierra visible pasa del 40-46 % al
+  55-57 %. Probado con 3 casillas (53-61 %, más variable) y se dejó en 2 por estabilidad.
+- `scripts/medir-tierra.mjs`: mide qué porcentaje de la pantalla es tierra (medida, no impresión).
