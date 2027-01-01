@@ -508,13 +508,28 @@ export function generateIsland(seed = 1) {
       sx += c % GRID;
       sy += Math.floor(c / GRID);
     }
+    const gx0 = cells.length ? sx / cells.length : 0;
+    const gy0 = cells.length ? sy / cells.length : 0;
+    // casilla de tierra más cercana al centroide: así el ejército nunca queda en el agua
+    let anchor = cells[0] ?? 0;
+    let bestD = Infinity;
+    for (const c of cells) {
+      const d = (c % GRID - gx0) ** 2 + (Math.floor(c / GRID) - gy0) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        anchor = c;
+      }
+    }
     return {
       id: t.id,
       continent: t.continent,
       cells,
-      cx: cells.length ? sx / cells.length : 0,
-      cy: cells.length ? sy / cells.length : 0,
-      capital: cells[Math.floor(cells.length / 2)] ?? 0,
+      cx: anchor % GRID,
+      cy: Math.floor(anchor / GRID),
+      gx: gx0,
+      gy: gy0,
+      anchor,
+      capital: anchor,
     };
   });
 
