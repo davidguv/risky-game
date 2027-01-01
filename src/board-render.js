@@ -1,6 +1,7 @@
 /* Tablero isométrico con PixiJS, con la técnica de Chesstopia: cada casilla es un rombo con canto
    de tierra, el agua va en rombos debajo y los territorios se colorean por dueño. */
-import { Application, Container, Graphics, Text, TextStyle } from 'pixi.js';
+import { Application, Container, Graphics, Sprite, Text, TextStyle } from 'pixi.js';
+import { makeGrainTexture, buildShadows, WaterFx, buildCoastLight } from './fx.js';
 import { GRID, TILE_W, TILE_H, TILE_DEPTH, toScreen, generateIsland, regionNeighbors, mulberry32 } from './island.js';
 import { COLORS } from './rules.js';
 
@@ -86,7 +87,7 @@ export class Board {
 
   async mount() {
     await this.app.init({
-      background: '#2f92d6',
+      backgroundAlpha: 0,
       antialias: true,
       resolution: Math.min(2, window.devicePixelRatio || 1),
       autoDensity: true,
@@ -104,11 +105,15 @@ export class Board {
     this.app.stage.eventMode = 'none';
     this.app.stage.interactiveChildren = false;
     this.app.stage.addChild(this.world);
+    this.seaBg = new Container();
+    this.shadowLayer = new Container();
+    this.waterFxLayer = new Container();
     this.terrain = new Container();
     this.marks = new Container();
     this.units = new Container();
     this.labels = new Container();
-    this.world.addChild(this.terrain, this.marks, this.units, this.labels);
+    this.world.addChild(this.seaBg, this.shadowLayer, this.waterFxLayer, this.terrain, this.marks, this.units, this.labels);
+    this.waterFx = new WaterFx(this.waterFxLayer);
     this.buildWorld(Math.floor(Math.random() * 2 ** 31));
     this.bindInput();
     this.ready = true;
@@ -188,6 +193,30 @@ export class Board {
     });
     // junta cada tinte por debajo de las etiquetas
     this.marks.removeChildren().forEach((c) => this.marks.addChild(c));
+
+    // --- acabado: mar con profundidad, sombras proyectadas, reflejos y grano de papel
+    const bounds = this.landBounds();
+    this.seaBg.removeChildren().forEach((c) => c.destroy());
+
+    this.shadowLayer.removeChildren().forEach((c) => c.destroy());
+    this.shadowLayer.addChild(buildShadows(w.tiles));
+
+    this.waterFx.build(w.tiles);
+    const sunPos = toScreen(2, 2);
+    if (this.waterFx.sun) this.waterFx.sun.position.set(sunPos.x, sunPos.y);
+
+    this.coastLight = buildCoastLight(
+      w.territories.map((t) => t.cells.map((cell) => [cell % GRID, Math.floor(cell / GRID)])),
+    );
+    this.terrain.addChild(this.coastLight);
+
+    const grain = new Sprite(makeGrainTexture(Math.round(bounds.w * 1.4) || 512, Math.round(bounds.h * 1.4) || 512, 7));
+    grain.anchor.set(0.5);
+    grain.position.set(bounds.cx, bounds.cy);
+    grain.alpha = 0.5;
+    grain.blendMode = 'multiply';
+    grain.label = 'grain';
+    this.terrain.addChild(grain);
     // selección
     this.selRing = new Graphics();
     this.marks.addChild(this.selRing);
@@ -196,6 +225,21 @@ export class Board {
     this.targets = new Graphics();
     this.marks.addChild(this.targets);
     this.units.removeChildren().forEach((c) => c.destroy());
+  }
+
+  /** Caja de la tierra en coordenadas del mundo (para colocar grano y mar). */
+  landBounds() {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const t of this.territories) {
+      for (const cell of t.cells) {
+        const p = toScreen(cell % GRID, Math.floor(cell / GRID));
+        minX = Math.min(minX, p.x - HW);
+        maxX = Math.max(maxX, p.x + HW);
+        minY = Math.min(minY, p.y - HH);
+        maxY = Math.max(maxY, p.y + HH + TILE_DEPTH);
+      }
+    }
+    return { minX, maxX, minY, maxY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, w: maxX - minX, h: maxY - minY };
   }
 
   /* ------------------------------------------------------------ estado */
@@ -428,18 +472,23 @@ export class Board {
     const spanY = maxY - minY;
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
-    const fitZoom = Math.min(w / (spanX * 0.96), (h - 40) / (spanY * 1.0));
-    this.minZoom = fitZoom * 0.8;
+    // margen interior + hueco para el HUD superior y la bandeja inferior
+    const padX = 24;
+    const padTop = 96;
+    const padBottom = 120;
+    const fitZoom = Math.min((w - padX * 2) / spanX, (h - padTop - padBottom) / spanY);
+    this.minZoom = fitZoom * 0.85;
     this.maxZoom = 2.8;
     if (!this.didFit) {
       this.cam.zoom = fitZoom;
       this.cam.x = w / 2 - cx * this.cam.zoom;
-      this.cam.y = h / 2 - cy * this.cam.zoom;
+      this.cam.y = padTop + (h - padTop - padBottom) / 2 - cy * this.cam.zoom;
       this.didFit = true;
     }
   }
 
-  tick() {
+  tick(dt) {
+    this.waterFx?.tick(dt ?? 1);
     this.world.scale.set(this.cam.zoom);
     this.world.position.set(this.cam.x, this.cam.y);
   }

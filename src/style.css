@@ -36,8 +36,10 @@ body {
 #map-root {
   position: absolute;
   inset: 0;
+  /* Mar de fondo con profundidad: degradado radial cálido arriba y frío al borde.
+     Va en CSS (no en el canvas) para que no se vean los bordes del sprite. */
   background:
-    radial-gradient(120% 90% at 50% 0%, #3f8aa6 0%, #2f6f8f 45%, #1e4f6b 100%);
+    radial-gradient(120% 85% at 38% 8%, #7fd6f2 0%, #4fb2e0 34%, #3287c9 62%, #1c5a92 100%);
 }
 #map-root canvas {
   display: block;

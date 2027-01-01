@@ -1,61 +1,18 @@
-/* Captura del arranque y del tablero con un navegador real. Ligero: DPR 1 y viewport móvil. */
 import { chromium } from 'playwright-core';
-import fs from 'node:fs';
-
-const URL = process.env.URL || 'http://127.0.0.1:8099/';
-const OUT = process.env.OUT || '/tmp/risknew/shots';
-fs.mkdirSync(OUT, { recursive: true });
-
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME,
-  args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-});
-const ctx = await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
-const page = await ctx.newPage();
-const logs = [];
-page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
-page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
-
-await page.goto(URL, { waitUntil: 'domcontentloaded' });
-await page.waitForTimeout(2600);
-await page.screenshot({ path: `${OUT}/home.png` });
-
-// partida de prueba con 3 jugadores, sin red: se carga el estado directo en el tablero
-const info = await page.evaluate(async () => {
-  const app = window.__risky;
-  const rules = await import('./app.js').catch(() => null);
-  void rules;
-  const ids = ['p1', 'p2'];
-  if (!app.state.players.some((p) => p.id === app.meId)) {
-    app.state.players.push({ id: app.meId, name: 'David', color: 'carmesi', avatar: '🦞', hand: [] });
-  }
-  for (const [i, id] of ids.entries()) app.state.players.push({ id, name: ['Lucía', 'Marco'][i], color: ['cobalto', 'verde'][i], avatar: '🦊', hand: [] });
-  window.__testDeal = app;
-  return { players: app.state.players.length, room: app.state.room };
-});
-void info;
-
-// arranca la partida con el reparto inicial real
-await page.evaluate(() => {
-  const app = window.__risky;
-  app.hostError = null;
-  // sin red en esta prueba: el anfitrión es el propio navegador
-  app.net = { isHost: true, send() {} };
-  app.startGame();
-});
-await page.waitForTimeout(2400);
-await page.screenshot({ path: `${OUT}/board-1.png` });
-
-// selecciona un territorio propio con tropas para ver resaltado + HUD
-await page.evaluate(() => {
-  const app = window.__risky;
-  const mine = Object.entries(app.state.territories).find(([, t]) => t.owner === app.meId && t.troops > 1);
-  if (mine) app.tapTerritory(mine[0]);
-});
-await page.waitForTimeout(700);
-await page.screenshot({ path: `${OUT}/board-select.png` });
-
-fs.writeFileSync(`${OUT}/console.log`, logs.join('\n'));
-console.log(logs.slice(0, 20).join('\n'));
-console.log('OK');
-await browser.close();
+const b = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
+const p = await b.newPage({ viewport: { width: 900, height: 800 }, deviceScaleFactor: 2 });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message));
+p.on('console', m => m.type()==='error' && errs.push(m.text().slice(0,150)));
+await p.goto('http://127.0.0.1:8097/', { waitUntil: 'domcontentloaded' });
+await p.waitForTimeout(2200);
+await p.evaluate(() => window.__risky.startSolo(3, 'normal'));
+await p.waitForTimeout(2600);
+await p.evaluate(() => { const a = window.__risky; let g=0; while (a.state.pending>0 && g++<40) { const own=Object.keys(a.state.territories).find(k=>a.state.territories[k].owner===a.myId); a.act({type:'reinforce',territories:[own],armies:1}); } });
+await p.waitForTimeout(700);
+await p.screenshot({ path: '/tmp/shot-full.png' });
+await p.evaluate(() => { const a = window.__risky; const t = Object.keys(a.state.territories).find(k=>a.state.territories[k].owner===a.myId && a.state.territories[k].troops>1); a.tapTerritory(t); });
+await p.waitForTimeout(600);
+await p.screenshot({ path: '/tmp/shot-selected.png' });
+console.log(errs.length? 'ERR: '+errs.slice(0,3).join(' | ') : 'sin errores');
+await b.close();
