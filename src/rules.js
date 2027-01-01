@@ -1,7 +1,9 @@
 /* Reglas del Risk clásico, en forma de reducer determinista.
    Todos los clientes aplican la misma lista de acciones y llegan al mismo estado.
    El azar (dados, cartas) lo resuelve el anfitrión y viaja dentro de la acción. */
-import { CONTINENTS, CONTINENT_TERRITORIES, TERRITORY_IDS, neighbors } from './board.js';
+import { CONTINENTS, CONTINENT_TERRITORIES, TERRITORY_IDS, neighbors, CONTINENT_OF } from './board.js';
+
+export { neighbors, CONTINENT_OF };
 
 export const PHASE = {
   LOBBY: 'lobby',

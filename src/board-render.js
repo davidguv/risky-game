@@ -112,6 +112,8 @@ export class Board {
       const face = new Graphics();
       face.poly(screenRing.flatMap(([x, y]) => [x, y + TILE_DEPTH])).fill(PALETTE.landDark);
       this.landLayer.addChild(face);
+      this.islandFaces = this.islandFaces || [];
+      this.islandFaces.push({ face, ring: screenRing });
       // espuma de costa
       const foam = new Graphics();
       foam.poly(screenRing.flatMap(([x, y]) => [x, y + 2])).fill({ color: PALETTE.seaFoam, alpha: 0.55 });
@@ -139,10 +141,62 @@ export class Board {
     }
     this.landLayer.addChild(tintLayer);
 
+    // El mar vuelve encima de las caras laterales: así el canto de la isla nunca se ve cruzando el océano.
+    this.buildSeaMask();
+    this.buildIslandEdge();
+
     this.buildTerritoryOverlays();
   }
 
+  /** Redibuja el mar por encima de las caras laterales (reutiliza el mar ya dibujado). */
+  buildSeaMask() {
+    // El mar se redibuja por encima de las caras laterales de la isla, con un agujero para la tierra.
+    // Sin máscara: se pintan los cuatro lados alrededor de la tierra, que es lo que se ve.
+    const sea = new Graphics();
+    const T = this.project(0, -40);
+    const R = this.project(MAP_W + 60, -40);
+    const B = this.project(MAP_W + 60, MAP_H + 40);
+    const L = this.project(0, MAP_H + 40);
+    const band = (a, b) => {
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const nx = -dy;
+      const ny = dx;
+      const len = Math.hypot(nx, ny) || 1;
+      const k = 3000 / len;
+      const o1 = { x: a.x + nx * k, y: a.y + ny * k };
+      const o2 = { x: b.x + nx * k, y: b.y + ny * k };
+      sea.poly([a.x, a.y, b.x, b.y, o2.x, o2.y, o1.x, o1.y]).fill(PALETTE.sea);
+    };
+    // dos pasadas: una hacia fuera en cada sentido, para cubrir cualquier ángulo de cámara
+    for (const [a, b] of [
+      [T, R],
+      [R, B],
+      [B, L],
+      [L, T],
+      [R, T],
+      [B, R],
+      [L, B],
+      [T, L],
+    ])
+      band(a, b);
+    this.seaLayer.addChild(sea);
+    this.seaOverlay = sea;
+  }
+
   /** Cada territorio: máscara de tierra recortada + cuña de Voronoi a su alrededor. */
+  /** Canto ilustrado de la costa: línea oscura siguiendo el borde de la tierra. */
+  buildIslandEdge() {
+    const edge = new Graphics();
+    for (const ring of this.rings) {
+      const pts = ring.map(([x, y]) => this.project(x, y));
+      if (pts.length < 3) continue;
+      edge.poly(pts.flatMap((p) => [p.x, p.y])).stroke({ width: 4, color: PALETTE.landEdge, alpha: 0.8, join: 'round' });
+    }
+    this.landLayer.addChild(edge);
+    this.islandEdge = edge;
+  }
+
   buildTerritoryOverlays() {
     while (this.terLayer.children.length) this.terLayer.removeChildAt(0);
     this.territories = new Map();
@@ -171,6 +225,10 @@ export class Board {
       tint.mask = maskG;
       this.terLayer.addChild(cont);
       this.territories.set(e.id, { container: cont, tint, cell, center: e });
+      // marca de selección: propia capa por territorio, encima del tinte
+      const ring = new Graphics();
+      this.terLayer.addChild(ring);
+      this.territories.get(e.id).ring = ring;
     }
 
     // etiquetas de continente (bonus) y decoración
@@ -201,6 +259,11 @@ export class Board {
     this.paintEdges();
   }
 
+  territoryKey(t) {
+    for (const [id, v] of this.territories) if (v === t) return id;
+    return null;
+  }
+
   ownerColor(ownerId) {
     const p = this.state?.players.find((x) => x.id === ownerId);
     if (!p) return null;
@@ -229,17 +292,15 @@ export class Board {
       const sel = this.selector === id;
       t.tint.alpha = sel ? 0.8 : 0.5;
     }
-    this.selectionRing?.destroy();
-    this.selectionRing = null;
-    if (this.selector && this.territories.has(this.selector)) {
-      const c = this.territories.get(this.selector).center;
-      const g = new Graphics();
-      const w = 30;
-      g.moveTo(c.x - w, c.y - w / 2).lineTo(c.x, c.y - w / 2).lineTo(c.x + w, c.y + w / 2).lineTo(c.x, c.y + w / 2).closePath();
-      g.stroke({ width: 4, color: 0xffffff, alpha: 0.9 });
-      g.position.set(0, 0);
-      this.edgeLayer.addChild(g);
-      this.selectionRing = g;
+    for (const [, t] of this.territories) {
+      if (!t.ring) continue;
+      if (this.selector === this.territoryKey(t)) {
+        t.ring.clear();
+        const c = t.center;
+        t.ring.poly([c.x, c.y - 34, c.x + 40, c.y + 6, c.x, c.y + 46, c.x - 40, c.y + 6]).stroke({ width: 5, color: 0xffffff, alpha: 0.95, join: 'round' });
+        t.ring.poly([c.x, c.y - 34, c.x + 40, c.y + 6, c.x, c.y + 46, c.x - 40, c.y + 6]).stroke({ width: 2.5, color: 0x1a202c, alpha: 0.5, join: 'round' });
+        t.ring.alpha = 1;
+      } else t.ring.alpha = 0;
     }
     if (!this.labelsPainted) {
       this.paintLabels();
@@ -248,21 +309,27 @@ export class Board {
   }
 
   paintEdges() {
-    // aristas finas para entender el mapa de vecinos (solo las de continentes con dueño)
-    if (this.edgeGraphics) this.edgeGraphics.destroy();
+    // Solo se dibujan las conexiones entre territorios del MISMO dueño: así se ve cada imperio
+    // como una masa y no aparecen líneas cruzando océanos entre continentes distintos.
+    if (this.edgeGraphics) {
+      this.edgeGraphics.destroy();
+      this.edgeGraphics = null;
+    }
+    if (!this.state) return;
     const g = new Graphics();
     const seen = new Set();
-    for (const [a, bs] of this.territories) {
+    for (const [a] of this.territories) {
       for (const b of neighbors(a)) {
         const key = [a, b].sort().join('|');
         if (seen.has(key)) continue;
         seen.add(key);
+        const ta = this.state.territories[a];
+        const tb = this.state.territories[b];
+        if (!ta?.owner || ta.owner !== tb?.owner) continue;
         const A = this.territories.get(a).center;
         const B = this.territories.get(b).center;
-        const ta = this.state?.territories[a];
-        const tb = this.state?.territories[b];
-        const same = ta?.owner && ta.owner === tb?.owner;
-        g.moveTo(A.x, A.y).lineTo(B.x, B.y).stroke({ width: same ? 2 : 1.2, color: same ? alpha(this.ownerColor(ta.owner).fill, 0.75) : 0xffffff, alpha: same ? 1 : 0.28 });
+        const oc = this.ownerColor(ta.owner);
+        g.moveTo(A.x, A.y).lineTo(B.x, B.y).stroke({ width: 3, color: oc?.dark ?? 0x000000, alpha: 0.55 });
       }
     }
     this.edgeLayer.addChild(g);

@@ -1,0 +1,11 @@
+import { chromium } from 'playwright-core';
+const b = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox','--disable-dev-shm-usage','--disable-gpu'] });
+const p = await b.newPage({ viewport: { width: 340, height: 640 } });
+const L = [];
+p.on('console', (m) => L.push(m.type() + ' ' + m.text().slice(0, 200)));
+p.on('pageerror', (e) => L.push('PAGEERROR ' + e.message));
+await p.goto('http://10.60.31.250:8097/', { waitUntil: 'domcontentloaded' });
+await p.waitForTimeout(3000);
+console.log('scene', await p.evaluate(() => document.getElementById('scene-root').innerHTML.length));
+console.log(L.filter(x => !x.includes('WebGL')).slice(0, 8).join('\n'));
+await b.close();

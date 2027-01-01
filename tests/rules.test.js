@@ -203,3 +203,28 @@ describe('refuerzos', () => {
     expect(reinforcementsFor(s, 'a')).toBe(14 + 5 + 2 + 5 + 3 + 7 + 2);
   });
 });
+
+describe('bots', () => {
+  it('completan partidas enteras con las mismas reglas', async () => {
+    const { planReinforce, planTurn } = await import('../src/bot.js');
+    const s = newState('bot');
+    s.players = [
+      { id: 'a', name: 'A', color: 'carmesi', hand: [] },
+      { id: 'b', name: 'B', color: 'cobalto', hand: [] },
+    ];
+    applyAction(s, { type: 'start', ...dealInitialState(s, 77) });
+    let turns = 0;
+    while (s.phase !== PHASE.DONE && turns < 500) {
+      const me = s.players[s.turn].id;
+      planReinforce(s, me, 'normal');
+      planTurn(s, me, 'normal');
+      let elim = null;
+      for (const p of s.players) if (p.id !== me && ownedTerritories(s, p.id).length === 0) elim = p.id;
+      applyAction(s, { type: 'endTurn', eliminated: elim });
+      turns += 1;
+    }
+    expect(s.phase).toBe(PHASE.DONE);
+    expect(s.winner).toBeTruthy();
+    expect(turns).toBeLessThan(500);
+  });
+});

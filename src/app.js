@@ -2,6 +2,7 @@
    Sin servidor de juego: solo hay un broker de señalización público; el estado de la partida
    viaja por WebRTC y el anfitrión es la única fuente de verdad. */
 import { Board } from './board-render.js';
+import { planReinforce, planTurn, BOT_NAMES, BOT_LEVELS } from './bot.js';
 import { Net, APP_VERSION, randomCode, randomId, wrap } from './net.js';
 import { Hud, openBattle } from './hud.js';
 import {
@@ -60,6 +61,8 @@ class App {
     this.selected = null;
     this.shownWinner = false;
     this.askNameDone = false;
+    this.solo = null; // { bots:[{id,level}], timer }
+    this.botTick = null;
   }
 
   get me() {
@@ -116,6 +119,13 @@ class App {
 
   /** Publica una acción como mía. El anfitrión la añade a su log; el invitado la manda al anfitrión. */
   act(action) {
+    if (this.solo) {
+      // partida en solitario: el mismo log y el mismo reducer, sin red
+      this.log.push(wrap(UID, action));
+      this.flush();
+      this.planBots();
+      return;
+    }
     if (!this.isHost && !this.net?.hostConn?.open) return toast('Sin conexión con el anfitrión', 'bad');
     const ok = this.net.publish(wrap(UID, action));
     if (!ok) return;
@@ -130,11 +140,82 @@ class App {
     this.hud.showGame();
     this.shownWinner = false;
     this.lastRound = 1;
+    this.planBots();
+  }
+
+  /* ------------------------------------------------------------ modo en solitario */
+  startSolo(botCount = 2, level = 'normal') {
+    this.solo = { bots: [], level };
+    this.state = newState('solo' + randomCode(3));
+    this.state.id = 0;
+    this.log = [];
+    this.seen = 0;
+    const me = this.playerPayload();
+    const names = [...BOT_NAMES];
+    const colors = COLORS.map((c) => c.id).filter((c) => c !== me.color);
+    for (let i = 0; i < botCount; i++) {
+      this.solo.bots.push({ id: 'bot' + i, name: names[i % names.length], level });
+      this.state.players.push({ id: 'bot' + i, name: names[i % names.length], color: colors[i % colors.length], avatar: AVATARS[(i + 2) % AVATARS.length], hand: [] });
+    }
+    this.state.players.unshift({ id: me.id, name: me.name, color: me.color, avatar: me.avatar, hand: [] });
+    this.act({ type: 'start', ...dealInitialState(this.state, Math.floor(Math.random() * 2 ** 31)) });
+    this.onStarted();
+    this.render();
+    toast(`Partida en solitario contra ${botCount} ${botCount === 1 ? 'rival' : 'rivales'} (${BOT_LEVELS[level]})`, 'good', 3200);
+  }
+
+  botIds() {
+    return new Set((this.solo?.bots ?? []).map((b) => b.id));
+  }
+
+  /** Si el turno es de un bot, juega su fase y pasa. Sin bloquear la UI más de un tick. */
+  planBots() {
+    if (!this.solo || this.state.phase === PHASE.LOBBY || this.state.phase === PHASE.DONE) return;
+    if (this.botTick) return;
+    const cur = this.state.players[this.state.turn];
+    if (!cur || !this.botIds().has(cur.id)) return;
+    this.botTick = setTimeout(() => {
+      this.botTick = null;
+      this.playBot(cur.id);
+    }, 620);
+  }
+
+  playBot(botId) {
+    if (!this.solo || this.state.phase === PHASE.DONE) return;
+    const cur = this.state.players[this.state.turn];
+    if (cur?.id !== botId) return;
+    const level = this.solo.bots.find((b) => b.id === botId)?.level ?? 'normal';
+    // refuerzos
+    if (this.state.pending > 0) {
+      for (const a of planReinforce(this.state, botId, level)) this.log.push(wrap(botId, a));
+      this.flush();
+    }
+    // ataques + maniobra
+    for (const a of planTurn(this.state, botId, level)) this.log.push(wrap(botId, a));
+    this.flush();
+    // carta de bot: cambia si puede
+    const bot = this.state.players.find((p) => p.id === botId);
+    if (bot && bot.hand.length >= 3) {
+      const cards = bot.hand.slice(0, 3).map((c) => c.id);
+      const wilds = cards.filter((c) => c === 'comodin').length;
+      if (wilds <= 1) this.log.push(wrap(botId, { type: 'trade', cards }));
+      this.flush();
+    }
+    // fin de turno: elimina a quien se haya quedado sin territorios
+    let eliminated = null;
+    for (const p of this.state.players) if (p.id !== botId && ownedTerritories(this.state, p.id).length === 0) eliminated = p.id;
+    this.log.push(wrap(botId, { type: 'endTurn', eliminated }));
+    this.flush();
+    toast(`Turno de ${cur.name}`, '', 1100);
+    this.planBots();
   }
 
   /* ------------------------------------------------------------ render */
   render() {
+    this.isSolo = !!this.solo;
     this.board?.setState(this.state, UID);
+    // en solitario no hay menú de red: el botón de jugadores sigue, pero sin estado de conexión
+    if (this.solo) this.hud.setStatus?.(null);
     this.board && (this.board.selector = this.selected);
     this.board?.paintTerritories();
     this.hud.update(this.state, UID, this.hintText());
@@ -214,8 +295,13 @@ class App {
     paintAvatars();
     const save = () => LS.write({ name: nameInput.value.trim() || 'General', color, avatar });
 
-    const create = h('button', { class: 'btn primary big', style: 'width:100%', html: `${ico('globe')} Crear partida` });
+    const create = h('button', { class: 'btn primary big', style: 'width:100%', html: `${ico('globe')} Crear partida con amigos` });
+    const solo = h('button', { class: 'btn good big', style: 'width:100%', html: `${ico('skull')} Jugar solo contra la máquina` });
     const join = h('button', { class: 'btn' }, 'Entrar');
+    solo.onclick = () => {
+      save();
+      this.openSoloSetup();
+    };
     create.onclick = () => {
       save();
       this.hostRoom();
@@ -243,6 +329,8 @@ class App {
       swatches,
       avatars,
       h('div', { style: 'height:8px' }),
+      solo,
+      h('div', { style: 'height:8px' }),
       create,
       h('div', { class: 'muted small', style: 'display:flex;align-items:center;gap:10px;margin:14px 0' }, h('div', { style: 'flex:1;height:2px;background:#e2e8f0' }), 'o entra en una', h('div', { style: 'flex:1;height:2px;background:#e2e8f0' })),
       h('div', { style: 'display:flex;gap:8px' }, codeInput, join),
@@ -253,6 +341,45 @@ class App {
     document.getElementById('scene-root').appendChild(host);
     this.homeEl = host;
     setTimeout(() => nameInput.focus(), 150);
+  }
+
+  /** Configuración de la partida en solitario: rivales y nivel. */
+  openSoloSetup() {
+    let bots = 2;
+    let level = 'normal';
+    const botRow = h('div', { style: 'display:flex;gap:8px;justify-content:center;margin:6px 0 14px' });
+    const lvlRow = h('div', { style: 'display:flex;gap:8px;justify-content:center;margin:6px 0 14px' });
+    const paint = () => {
+      botRow.innerHTML = '';
+      for (const n of [1, 2, 3, 4, 5]) {
+        const b = h('button', { class: 'btn', style: bots === n ? 'background:#fffbea;box-shadow:0 3px 0 #f6e05e' : '' }, String(n));
+        b.onclick = () => ((bots = n), paint());
+        botRow.append(b);
+      }
+      lvlRow.innerHTML = '';
+      for (const [k, label] of Object.entries(BOT_LEVELS)) {
+        const b = h('button', { class: 'btn', style: level === k ? 'background:#e6fffa;box-shadow:0 3px 0 #38b2ac' : '' }, label);
+        b.onclick = () => ((level = k), paint());
+        lvlRow.append(b);
+      }
+    };
+    paint();
+    const go = h('button', { class: 'btn primary big', style: 'width:100%' }, '¡A conquistar el mundo!');
+    const sh = sheet('Partida en solitario', [
+      h('p', { class: 'muted small' }, 'Rivales con IA que juegan con las mismas reglas y los mismos dados que tú. Sirve para practicar sin gente delante.'),
+      h('div', { class: 'dlg-sub' }, 'RIVALES'),
+      botRow,
+      h('div', { class: 'dlg-sub' }, 'NIVEL'),
+      lvlRow,
+      h('div', { class: 'note' }, 'Nada sale de tu teléfono: no hay red ni sala. El mundo se reparte en tu propio navegador.'),
+      h('div', { style: 'height:10px' }),
+      go,
+    ]);
+    go.onclick = () => {
+      sh.close();
+      this.clearHome();
+      this.startSolo(bots, level);
+    };
   }
 
   clearHome() {

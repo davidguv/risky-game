@@ -20,6 +20,9 @@ Juega: https://davidguv.github.io/risky-game/
   única fuente de verdad (dados, cartas y orden de acciones). Hasta 6 generales.
 - **Móvil primero**: un dedo panea, dos dedos hacen zoom, doble toque acerca; HUD translúcido y
   bandeja de acciones flotante.
+- **Modo en solitario**: juega contra 1–5 rivales con IA (fácil, normal, difícil) que usan las
+  mismas reglas, los mismos dados y las mismas acciones que tú. No necesita red: perfecto para
+  practicar o para comprobar que todo funciona.
 - Sin cuentas, sin anuncios y sin backend. La partida vive en los navegadores.
 
 ## Cómo se juega
@@ -29,6 +32,9 @@ Juega: https://davidguv.github.io/risky-game/
 3. El anfitrión pulsa **Comenzar**: el mundo se reparte al azar.
 4. Cada turno: coloca refuerzos, ataca a los vecinos y haz una maniobra de movimiento.
 5. Gana quien se quede con todos los territorios.
+
+O pulsa **Jugar solo contra la máquina** y elige rivales y nivel. Los bots juegan con
+`src/bot.js`: misma API de acciones que un humano, así que no pueden hacer nada que no puedas tú.
 
 ## Desarrollo
 
@@ -50,6 +56,7 @@ src/
   board.js         42 territorios, continentes y adyacencias
   board-render.js  tablero isométrico con PixiJS (mar, isla low-poly, fichas)
   net.js           sesión P2P: PeerJS + WebRTC, sync del anfitrión y ICE con TURN público
+  bot.js           rivales con IA (fácil/normal/difícil) sobre el mismo reducer
   hud.js, ui.js    HUD estilo Chesstopia, hojas modales y combate
   icons.js         iconos SVG propios (sin emojis del sistema)
 tools/build-map.mjs  genera src/world-map.js desde Natural Earth 110m (dominio público)
