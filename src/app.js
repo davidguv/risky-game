@@ -216,7 +216,11 @@ class App {
 
   /** Publica una acción como mía. El anfitrión la añade a su log; el invitado la manda al anfitrión. */
   act(action) {
-    if (action.type === 'reinforce') sfx.reinforce();
+    if (action.type === 'reinforce') {
+      sfx.reinforce();
+      const target = action.territories?.[0];
+      if (target) this.board?.soldierArrives(target, this.me?.color ? this.myId : this.myId, action.territories.length);
+    }
     if (action.type === 'endTurn') sfx.click();
     if (this.solo && !this.myTurn && action.type !== 'chat' && action.type !== 'start') {
       return toast('Espera tu turno', '', 1400);
@@ -248,13 +252,13 @@ class App {
   }
 
   /* ------------------------------------------------------------ modo en solitario */
-  startSolo(botCount = 2, level = 'normal') {
+  startSolo(botCount = 2, level = 'normal', settings = {}) {
     this.clearHome();
     this.clearLobby();
     this.clearHome();
     this.clearLobby();
     this.solo = { bots: [], level };
-    this.state = newState('solo' + randomCode(3));
+    this.state = newState('solo' + randomCode(3), { fog: !!settings.fog });
     this.state.id = 0;
     this.log = [];
     this.seen = 0;
@@ -273,6 +277,7 @@ class App {
     this.hud.showGame();
     this.lastTurn = null;
     this.render();
+    this.maybeTutorial();
     // en móvil, arrancar viendo mi territorio con detalle
     const mine = this.state.players.find((p) => p.id === this.myId);
     if (mine) {
@@ -515,6 +520,7 @@ class App {
   openSoloSetup() {
     let bots = 2;
     let level = 'normal';
+    let fog = false;
     const botRow = h('div', { style: 'display:flex;gap:8px;justify-content:center;margin:6px 0 14px' });
     const lvlRow = h('div', { style: 'display:flex;gap:8px;justify-content:center;margin:6px 0 14px' });
     const paint = () => {
@@ -532,6 +538,19 @@ class App {
       }
     };
     paint();
+    const fogRow = h('div', { style: 'display:flex;gap:8px;justify-content:center;margin:6px 0 4px' });
+    const paintFog = () => {
+      fogRow.innerHTML = '';
+      for (const [v, label] of [[false, 'Mapa abierto'], [true, 'Con niebla']]) {
+        const b = h('button', { class: 'btn' + (fog === v ? '' : ' ghost'), style: fog === v ? 'background:#e6fffa;box-shadow:0 3px 0 #38b2ac' : '' }, label);
+        b.onclick = () => {
+          fog = v;
+          paintFog();
+        };
+        fogRow.append(b);
+      }
+    };
+    paintFog();
     const go = h('button', { class: 'btn primary big', style: 'width:100%' }, '¡A conquistar el mundo!');
     const sh = sheet('Partida en solitario', [
       h('p', { class: 'muted small' }, 'Rivales con IA que juegan con las mismas reglas y los mismos dados que tú. Sirve para practicar sin gente delante.'),
@@ -539,6 +558,8 @@ class App {
       botRow,
       h('div', { class: 'dlg-sub' }, 'NIVEL'),
       lvlRow,
+      h('div', { class: 'dlg-sub' }, 'MAPA'),
+      fogRow,
       h('div', { class: 'note' }, 'Nada sale de tu teléfono: no hay red ni sala. El mundo se reparte en tu propio navegador.'),
       h('div', { style: 'height:10px' }),
       go,
@@ -546,7 +567,7 @@ class App {
     go.onclick = () => {
       sh.close();
       this.clearHome();
-      this.startSolo(bots, level);
+      this.startSolo(bots, level, { fog });
     };
   }
 
@@ -601,6 +622,7 @@ class App {
     this.hud.showGame();
     this.lastTurn = null;
     this.render();
+    this.maybeTutorial();
     // en móvil, arrancar viendo mi territorio con detalle
     const mine = this.state.players.find((p) => p.id === this.myId);
     if (mine) {
@@ -846,6 +868,51 @@ class App {
     if (this.state.players.length < MIN_PLAYERS) return toast('Falta un rival');
     this.act({ type: 'start', ...dealInitialState(this.state, Math.floor(Math.random() * 2 ** 31)) });
     toast('¡A conquistar el mundo!', 'good');
+  }
+
+  /** Tutorial de 3 pasos, solo la primera vez (se recuerda en localStorage). */
+  maybeTutorial() {
+    try {
+      if (localStorage.getItem('risky:tutorial') === 'done') return;
+    } catch {
+      return;
+    }
+    this.tutorialStep = 0;
+    this.showTutorialStep();
+  }
+
+  showTutorialStep() {
+    const steps = [
+      ['Reparte tus tropas', 'Pulsa «Repartir» y se colocarán en tus fronteras. Cada turno recibes más.'],
+      ['Ataca a un vecino', 'Toca uno de tus territorios con 2+ tropas y luego un vecino enemigo. El asalto se resuelve solo.'],
+      ['Termina el turno', 'Cuando acabes, pulsa «Terminar». Los demás generales jugarán su turno.'],
+    ];
+    if (this.tutorialStep >= steps.length) {
+      try {
+        localStorage.setItem('risky:tutorial', 'done');
+      } catch {
+        /* nada */
+      }
+      this.tutorialEl?.remove();
+      this.tutorialEl = null;
+      return;
+    }
+    const [title, text] = steps[this.tutorialStep];
+    this.tutorialEl?.remove();
+    const next = h('button', { class: 'btn primary small' }, this.tutorialStep === steps.length - 1 ? '¡Entendido!' : 'Siguiente');
+    next.onclick = () => {
+      this.tutorialStep += 1;
+      this.showTutorialStep();
+    };
+    this.tutorialEl = h(
+      'div',
+      { class: 'tutorial' },
+      h('div', { class: 'tut-step' }, `Paso ${this.tutorialStep + 1} de ${steps.length}`),
+      h('div', { class: 'tut-title' }, title),
+      h('div', { class: 'tut-text' }, text),
+      next,
+    );
+    document.getElementById('hud').appendChild(this.tutorialEl);
   }
 
   /** Reparte los refuerzos pendientes entre las fronteras con menos tropas, de uno en uno. */

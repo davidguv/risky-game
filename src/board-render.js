@@ -3,6 +3,8 @@
 import { Application, Container, Graphics, Sprite, Text, TextStyle } from 'pixi.js';
 import { makeGrainTexture, buildShadows, WaterFx } from './fx.js';
 import { makeArmy } from './soldier.js';
+import { fogState, fogEnabled, rememberVisible } from './fog.js';
+import { neighbors as neighborsOfState } from './board.js';
 import { playClash, burst } from './clash.js';
 import { GRID, TILE_W, TILE_H, TILE_DEPTH, toScreen, generateIsland, regionNeighbors, mulberry32 } from './island.js';
 import { COLORS } from './rules.js';
@@ -116,7 +118,8 @@ export class Board {
     this.units = new Container();
     this.labels = new Container();
     this.fx = new Container();
-    this.world.addChild(this.seaBg, this.shadowLayer, this.waterFxLayer, this.terrain, this.marks, this.units, this.labels, this.fx);
+    this.fogLayer = new Container();
+    this.world.addChild(this.seaBg, this.shadowLayer, this.waterFxLayer, this.terrain, this.marks, this.units, this.labels, this.fx, this.fogLayer);
     this.waterFx = new WaterFx(this.waterFxLayer);
     this.buildWorld(Math.floor(Math.random() * 2 ** 31));
     this.bindInput();
@@ -326,6 +329,7 @@ export class Board {
 
   paintTerritories() {
     if (!this.state) return;
+    if (window.__riskyDebugFog) console.log('[fog] me=', this.me, 'enabled=', fogEnabled(this.state), 'terr=', this.territories.length);
     this.territories.forEach((t, r) => {
       const st = this.state.territories[t.id];
       const oc = st?.owner ? this.ownerColor(st.owner) : null;
@@ -339,6 +343,8 @@ export class Board {
         g.tint = 0xb9b2a6;
       }
     });
+    this.paintBorders();
+    this.paintFog();
     this.paintLabels();
     this.setCursor(this.selector);
   }
@@ -428,6 +434,76 @@ export class Board {
     const to = { x: b.x, y: b.y, color: this.ownerColor(this.state.territories[toId].owner), troops: this.state.territories[toId].troops };
     await playClash(this.fx, from, to, result);
     if (result.conquer) await burst(this.fx, b.x, b.y - 6, 0xffe066, 12);
+  }
+
+  /**
+   * Pinta la niebla: nubes sobre lo no visible y velo gris sobre lo recordado.
+   * Si la partida no tiene niebla activada, no dibuja nada.
+   */
+  paintFog() {
+    this.fogLayer.removeChildren().forEach((c) => c.destroy());
+    if (!this.state || !fogEnabled(this.state)) return;
+    const me = this.me;
+    if (!me) return;
+    // memoria persistente por jugador (se guarda en localStorage en la app)
+    this.fogMemory = this.fogMemory ?? new Set();
+    const nb = (id) => neighborsOfState(id);
+    this.fogMemory = rememberVisible(this.state, me, this.fogMemory, nb);
+    const st = fogState(this.state, me, this.fogMemory, nb);
+    for (const [id, kind] of Object.entries(st)) {
+      if (kind === 'clear') continue;
+      const r = this.territories.findIndex((t) => t.id === id);
+      if (r < 0) continue;
+      const t = this.territories[r];
+      const g = new Graphics();
+      for (const cell of t.cells) {
+        const p = toScreen(cell % GRID, Math.floor(cell / GRID));
+        if (kind === 'fog') {
+          // nube opaca con volumen
+          g.poly(diamond(p.x, p.y - 6, 34, 17)).fill({ color: 0xdfe7ee, alpha: 0.94 });
+          g.poly(diamond(p.x, p.y - 10, 26, 13)).fill({ color: 0xffffff, alpha: 0.9 });
+        } else {
+          // recordado: velo suave, se intuye pero no se detalla
+          g.poly(diamond(p.x, p.y)).fill({ color: 0x1a365d, alpha: 0.34 });
+        }
+      }
+      this.fogLayer.addChild(g);
+    }
+  }
+
+  /** Un soldado llega caminando al territorio (refuerzo). Se llama al colocar tropas. */
+  async soldierArrives(territoryId, ownerId, count = 1) {
+    if (window.__riskyFast) return;
+    const r = this.territories.findIndex((t) => t.id === territoryId);
+    if (r < 0) return;
+    const p = this.centerOf(r);
+    // acepta id de jugador o de color
+    const oc = this.ownerColor(ownerId) ?? this.ownerColor(this.state?.territories?.[territoryId]?.owner) ?? { fill: 0x3182ce, light: 0x78a6ff, dark: 0x1b3f83 };
+    const { makeSoldier } = await import('./soldier.js');
+    const n = Math.min(3, Math.max(1, count));
+    for (let i = 0; i < n; i++) {
+      const s = makeSoldier(oc, { pose: 'march', h: 22 });
+      s.position.set(p.x - 26, p.y + 4);
+      s.alpha = 0;
+      this.fx.addChild(s);
+      const t0 = performance.now();
+      const step = (now) => {
+        if (s.destroyed) return;
+        const t = Math.min(1, (now - t0) / 420);
+        s.x = p.x - 26 + t * 26;
+        s.alpha = Math.min(1, t * 2);
+        s.rotation = Math.sin(t * 10) * 0.06;
+        if (t < 1) requestAnimationFrame(step);
+        else {
+          s.rotation = 0;
+          // se desvanece al llegar a la formación
+          setTimeout(() => {
+            if (!s.destroyed) s.destroy();
+          }, 220);
+        }
+      };
+      requestAnimationFrame(step);
+    }
   }
 
   /** Celebración de conquista: la zona late con el color del nuevo dueño. */

@@ -1,0 +1,10 @@
+import { chromium } from 'playwright-core';
+const b = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
+const p = await b.newPage({ viewport: { width: 420, height: 880 } });
+p.on('console', m => { const t=m.text(); if(/\[fog\]/.test(t)) console.log(t.slice(0,160)); });
+await p.goto('http://127.0.0.1:8097/?fast=1', { waitUntil: 'domcontentloaded' });
+await p.waitForTimeout(2000);
+await p.evaluate(() => { window.__riskyDebugFog = true; window.__risky.startSolo(2,'normal',{fog:true}); });
+await p.waitForTimeout(2000);
+console.log('layer children:', await p.evaluate(() => window.__risky.board.fogLayer?.children.length));
+await b.close();

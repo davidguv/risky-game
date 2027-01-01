@@ -269,11 +269,12 @@ export function connectedMine(state, from, to) {
   return false;
 }
 
-export function newState(roomCode) {
+export function newState(roomCode, settings = {}) {
   const territories = {};
   for (const t of TERRITORY_IDS) territories[t] = { owner: null, troops: 0 };
   return {
     room: roomCode,
+    settings: { fog: false, ...settings },
     phase: PHASE.LOBBY,
     players: [],
     territories,
