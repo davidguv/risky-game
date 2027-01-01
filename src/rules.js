@@ -113,7 +113,7 @@ export function applyAction(state, action) {
       if (!color || used.has(color)) {
         color = COLORS.map((c) => c.id).find((id) => !used.has(id)) ?? COLORS[0].id;
       }
-      state.players.push({ ...p, color, hand: [] });
+      state.players.push({ ...p, color, hand: [], stats: { losses: 0, kills: 0, conquered: 0, reinforced: 0, traded: 0 } });
       return null;
     }
     case 'leave': {
@@ -133,6 +133,11 @@ export function applyAction(state, action) {
       for (const [pid, hand] of Object.entries(action.hands ?? {})) {
         const p = state.players.find((x) => x.id === pid);
         if (p) p.hand = hand;
+      }
+      // Garantiza estadísticas en todos los jugadores, vengan de 'join' o de un 'start' directo
+      for (const p of state.players) {
+        p.hand = p.hand ?? [];
+        p.stats = p.stats ?? { losses: 0, kills: 0, conquered: 0, reinforced: 0, traded: 0 };
       }
       state.turn = action.turn ?? 0;
       state.round = 1;
@@ -154,6 +159,7 @@ export function applyAction(state, action) {
       }
       for (const [t, n] of Object.entries(counts)) state.territories[t].troops += n;
       state.pending -= total;
+      if (state.players[state.turn]?.stats) state.players[state.turn].stats.reinforced += total;
       if (state.pending === 0) state.phase = PHASE.ATTACK;
       return null;
     }
@@ -176,6 +182,7 @@ export function applyAction(state, action) {
       for (const t of ter) if (state.territories[t]?.owner === me.id) state.territories[t].troops += 2;
       state.pending += bonus;
       state.tradeCount += 1;
+      if (me.stats) me.stats.traded += 1;
       return null;
     }
     case 'attack': {
@@ -184,9 +191,15 @@ export function applyAction(state, action) {
       if (state.territories[action.from].owner !== me) return { error: 'No es tuyo' };
       if (!neighbors(action.from).includes(action.to)) return { error: 'No son vecinos' };
       if (state.territories[action.to].owner === me) return { error: 'Es tuyo' };
+      const st = state.players[state.turn]?.stats;
+      if (st) {
+        st.losses += action.dice[1];
+        st.kills += action.dice[0];
+      }
       state.territories[action.from].troops -= action.dice[1];
       state.territories[action.to].troops -= action.dice[0];
       if (state.territories[action.to].troops <= 0) {
+        if (st) st.conquered += 1;
         // Conquista inmediata: nunca se deja un territorio neutral a 0 (rompía el flujo y el color).
         // Ocupa 1 tropa como mínimo; el atacante puede reforzar la guarnición después.
         state.territories[action.to] = { owner: me, troops: 1 };

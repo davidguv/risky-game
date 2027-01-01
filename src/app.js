@@ -1329,14 +1329,47 @@ ${territoryName(from)}: ${atk} · ${territoryName(to)}: ${def}`,
     const w = s.players.find((p) => p.id === s.winner);
     if (!w) return;
     const c = colorOf(COLORS, w.color);
+
+    // ranking por territorios y estadísticas de la partida
+    const rows = s.players
+      .map((p) => ({
+        p,
+        terr: ownedTerritories(s, p.id).length,
+        st: p.stats ?? { losses: 0, kills: 0, conquered: 0, reinforced: 0 },
+        held: continentsHeld(s, p.id),
+      }))
+      .sort((a, z) => z.terr - a.terr);
+
+    const table = h(
+      'div',
+      { class: 'stats-table' },
+      ...rows.map((r) =>
+        h(
+          'div',
+          { class: 'stats-row' + (r.p.id === s.winner ? ' win' : '') },
+          h('span', { class: 'dot', style: `background:${colorOf(COLORS, r.p.color).fill}` }),
+          h('span', { class: 'nm' }, r.p.name),
+          h('span', { class: 'num' }, `${r.terr}t`),
+          h('span', { class: 'num kill' }, `⚔${r.st.kills}`),
+          h('span', { class: 'num loss' }, `✝${r.st.losses}`),
+          h('span', { class: 'num' }, `🏰${r.st.conquered}`),
+        ),
+      ),
+    );
+
+    const legend = h('div', { class: 'stats-legend' }, 'territorios · bajas causadas · bajas sufridas · conquistas');
+
     dialog([
       h(
         'div',
         { class: 'winner' },
         h('div', { class: 'big-flag', style: `background:${c.fill}` }),
-        h('h1', { style: 'font-size:28px;margin:6px 0 2px' }, `${w.name} conquista el mundo`),
+        h('h1', { style: 'font-size:26px;margin:6px 0 2px' }, `${w.name} conquista el mundo`),
         h('p', { class: 'muted' }, w.id === this.myId ? 'Nadie puede moverte ficha. Bien jugado.' : '¿Revancha?'),
-        h('button', { class: 'btn primary big', style: 'width:100%;margin-top:10px', onclick: () => location.reload() }, 'Nueva partida'),
+        h('p', { class: 'small muted' }, `${s.round} rondas · ${s.players.length} generales`),
+        table,
+        legend,
+        h('button', { class: 'btn primary big', style: 'width:100%;margin-top:12px', onclick: () => location.reload() }, 'Nueva partida'),
       ),
     ]);
   }

@@ -212,11 +212,17 @@ p {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(12, 24, 40, 0.55);
+  background: rgba(12, 24, 40, 0.72);
   backdrop-filter: blur(3px);
 }
+.scene .card {
+  background: #ffffff;
+  opacity: 1;
+  isolation: isolate;
+}
 .card {
-  background: var(--panel);
+  background: #ffffff;
+  opacity: 1;
   width: min(520px, 100%);
   border-radius: 22px;
   padding: 20px;
@@ -762,4 +768,58 @@ p {
   line-height: 1.35;
   opacity: 0.92;
   margin-bottom: 8px;
+}
+
+/* tabla de estadísticas al final de partida */
+.stats-table {
+  margin: 10px 0 4px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #f7fafc;
+}
+.stats-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  border-bottom: 1px solid #e2e8f0;
+}
+.stats-row:last-child {
+  border-bottom: 0;
+}
+.stats-row.win {
+  background: #fffbea;
+  box-shadow: inset 3px 0 0 #f6c92e;
+}
+.stats-row .dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  flex: none;
+}
+.stats-row .nm {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stats-row .num {
+  font-variant-numeric: tabular-nums;
+  min-width: 34px;
+  text-align: right;
+  color: #4a5568;
+}
+.stats-row .kill {
+  color: #2f855a;
+}
+.stats-row .loss {
+  color: #c53030;
+}
+.stats-legend {
+  font-size: 11px;
+  color: #a0aec0;
+  text-align: center;
+  margin-bottom: 4px;
 }
