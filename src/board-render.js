@@ -163,12 +163,16 @@ export class Board {
     const ground = new Graphics();
     const deco = new Graphics();
     const isLand = (x, y) => x >= 0 && y >= 0 && x < GRID && y < GRID && w.tiles[y * GRID + x].type !== 'water';
+    // Solo se pinta el mar pegado a la costa. Pintar la rejilla entera dejaba un rombo de agua
+    // gigante que se comía la pantalla y hacía que el mundo pareciera una isla suelta.
+    const cerca = marCercano(w.tiles, 4);
     // agua primero, de arriba abajo (orden de profundidad)
     for (let d = 0; d < GRID * 2; d++)
       for (let x = 0; x < GRID; x++) {
         const y = d - x;
         if (y < 0 || y >= GRID) continue;
         const t = w.tiles[y * GRID + x];
+        if (t.type === 'water' && !cerca[y * GRID + x]) continue;
         const p = toScreen(x, y);
         if (t.type === 'water') {
           let shallow = false;
@@ -217,6 +221,23 @@ export class Board {
     this.marks.removeChildren().forEach((c) => this.marks.addChild(c));
 
     // --- acabado: mar con profundidad, sombras proyectadas, reflejos y grano de papel
+    // La caja de encuadre se mide SOBRE LA TIERRA, no sobre la rejilla completa: con la rejilla
+    // entera el mapa del mundo se salía por los lados (medido: ocupaba el 193 % del ancho).
+    {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (let i = 0; i < w.tiles.length; i++) {
+        if (w.tiles[i].type === 'water') continue;
+        const p = toScreen(i % GRID, Math.floor(i / GRID));
+        minX = Math.min(minX, p.x - HW);
+        maxX = Math.max(maxX, p.x + HW);
+        minY = Math.min(minY, p.y - HH);
+        maxY = Math.max(maxY, p.y + HH + TILE_DEPTH);
+      }
+      if (Number.isFinite(minX)) {
+        const margen = 10;
+        this.customBounds = { minX: minX - margen, maxX: maxX + margen, minY: minY - margen - 14, maxY: maxY + margen };
+      }
+    }
     const bounds = this.landBounds();
     this.seaBg.removeChildren().forEach((c) => c.destroy());
 
@@ -891,7 +912,9 @@ export class Board {
     // Los mapas de casillas son apaisados por construcción (la proyección isométrica da 2:1) y
     // la pantalla del móvil es alta: en vertical se gira el mundo 90° para llenar el hueco en
     // vez de dejar el mapa como una franja diminuta en el centro.
-    this.rotated = !!this.customBounds && h > w * 1.1;
+    // El mapa del mundo NO se gira: un planeta con el norte a la izquierda no se reconoce.
+    // Los temáticos sí, porque son inventados y en vertical aprovechan mucho mejor la pantalla.
+    this.rotated = !!this.thematic && h > w * 1.1;
     const boxW = this.rotated ? b.h : b.w;
     const boxH = this.rotated ? b.w : b.h;
     const fitZoom = Math.min(availW / Math.max(1, boxW), availH / Math.max(1, boxH));
@@ -965,4 +988,34 @@ function mountain(g, p, snowy = false) {
   g.poly([p.x - 14, p.y + 5, p.x, p.y - 18, p.x + 14, p.y + 5]).fill(snowy ? 0xc3d3e0 : 0x8d99a6);
   g.poly([p.x, p.y - 18, p.x + 14, p.y + 5, p.x, p.y + 5]).fill(snowy ? 0x9db0c2 : 0x6b7885);
   g.poly([p.x - 6, p.y - 4, p.x, p.y - 18, p.x + 5, p.y - 5]).fill(0xffffff);
+}
+
+/** Mar que está a menos de `pasos` casillas de la costa (para no pintar océano vacío sin fin). */
+function marCercano(tiles, pasos = 4) {
+  const marca = new Uint8Array(tiles.length);
+  let cola = [];
+  for (let i = 0; i < tiles.length; i++) {
+    if (tiles[i].type !== 'water') {
+      marca[i] = 1;
+      cola.push(i);
+    }
+  }
+  for (let paso = 0; paso < pasos; paso++) {
+    const sig = [];
+    for (const cur of cola) {
+      const x = cur % GRID;
+      const y = Math.floor(cur / GRID);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
+        const n = ny * GRID + nx;
+        if (marca[n]) continue;
+        marca[n] = 1;
+        sig.push(n);
+      }
+    }
+    cola = sig;
+  }
+  return marca;
 }

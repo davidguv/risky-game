@@ -323,9 +323,11 @@ class App {
     // Al arrancar en el móvil se enfoca mi territorio... salvo en los mapas temáticos, que se
     // generan para verse enteros: el zoom sobre una casilla los parte y parece que faltan trozos.
     const mine = this.state.players.find((p) => p.id === this.myId);
-    if (mine && !this.board?.customBounds) {
+    if (mine && !this.board?.thematic) {
       const first = ownedTerritories(this.state, mine.id)[0];
-      if (first) setTimeout(() => this.board.focusTerritory(first), 300);
+      // El mapa del MUNDO no se acerca al arrancar: en un Risk lo primero que necesitas es ver
+      // el reparto completo. Se enfoca el territorio solo si el jugador quiere, tocándolo.
+      if (first && this.board?.thematic) setTimeout(() => this.board.focusTerritory(first, 1.65), 300);
     }
     toast(`Partida en solitario contra ${botCount} ${botCount === 1 ? 'rival' : 'rivales'} (${BOT_LEVELS[level]})`, 'good', 3200);
   }
@@ -753,9 +755,11 @@ class App {
     // Al arrancar en el móvil se enfoca mi territorio... salvo en los mapas temáticos, que se
     // generan para verse enteros: el zoom sobre una casilla los parte y parece que faltan trozos.
     const mine = this.state.players.find((p) => p.id === this.myId);
-    if (mine && !this.board?.customBounds) {
+    if (mine && !this.board?.thematic) {
       const first = ownedTerritories(this.state, mine.id)[0];
-      if (first) setTimeout(() => this.board.focusTerritory(first), 300);
+      // El mapa del MUNDO no se acerca al arrancar: en un Risk lo primero que necesitas es ver
+      // el reparto completo. Se enfoca el territorio solo si el jugador quiere, tocándolo.
+      if (first && this.board?.thematic) setTimeout(() => this.board.focusTerritory(first, 1.65), 300);
     }
     markPresent(room, this.myId, { name: this.me?.name });
     if (this.state.phase === PHASE.LOBBY) this.openLobby();
