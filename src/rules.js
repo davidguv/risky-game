@@ -2,6 +2,7 @@
    Todos los clientes aplican la misma lista de acciones y llegan al mismo estado.
    El azar (dados, cartas) lo resuelve el anfitrión y viaja dentro de la acción. */
 import { mapRegions, mapRegionTerritories, mapTerritoryIds, neighbors, mapRegionOf, mapTerritoryById } from './board.js';
+import { FACTIONS } from './visual-theme.js';
 
 export { neighbors, mapRegionOf as CONTINENT_OF };
 
@@ -15,19 +16,8 @@ export const PHASE = {
 
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 6;
-// Paleta de facciones desaturada (docs/IDENTIDAD-VISUAL.md). Los tonos vivos competian entre si
-// y con el terreno; estos son acentos con peso, no neones.
-// Facciones PASTEL (skill risky-art-direction). Distinguibles en miniatura pero sin chillar:
-// el terreno manda y las facciones son acentos con peso, no neones.
-export const COLORS = [
-  { id: 'carmesi', name: 'Carmesí', fill: '#c07a72', light: '#dda49c', dark: '#8a4f48', ring: '#e8c4bf' },
-  { id: 'cobalto', name: 'Cobalto', fill: '#6f8fae', light: '#a0bcd4', dark: '#4a677f', ring: '#c3d6e5' },
-  // el verde puro se confundia con el bosque: jade (verde azulado) y desaturado
-  { id: 'verde', name: 'Jade', fill: '#6ea89a', light: '#9ccabd', dark: '#487a6e', ring: '#bcdcd4' },
-  { id: 'ambar', name: 'Ámbar', fill: '#c9a663', light: '#e0c692', dark: '#937640', ring: '#e8d9b8' },
-  { id: 'violeta', name: 'Violeta', fill: '#9585ab', light: '#bfb3d0', dark: '#665a7a', ring: '#d6cee2' },
-  { id: 'turquesa', name: 'Turquesa', fill: '#6fa8ab', light: '#9fc9cb', dark: '#4a7679', ring: '#bcd9da' },
-];
+// Alias de compatibilidad: las reglas y la interfaz comparten la única paleta de visual-theme.js.
+export const COLORS = FACTIONS;
 
 const emoji = ['🦞', '🐙', '🦊', '🐻', '🦉', '🐸'];
 export const AVATARS = emoji;

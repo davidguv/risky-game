@@ -3,6 +3,7 @@
    anfitrión); aquí solo se representa. Todo en el mapa, sin ventanas modales. */
 import { Container, Graphics, Text, TextStyle } from 'pixi.js';
 import { makeSoldier } from './soldier.js';
+import { UI, hexToInt } from './visual-theme.js';
 
 /** Cuando está activo, las animaciones se resuelven al instante (pruebas y modo rápido). */
 export const FAST = {
@@ -120,7 +121,7 @@ export async function playClash(layer, from, to, result, { quick = false } = {})
       fontSize: result.conquer ? 17 : 12,
       fontFamily: 'Baloo 2, system-ui',
       fontWeight: '800',
-      fill: result.conquer ? '#ffe066' : '#ffffff',
+      fill: result.conquer ? UI.goldLight : '#ffffff',
       stroke: { color: '#1a202c', width: 3.5 },
     }),
   });
@@ -158,7 +159,7 @@ export async function playClash(layer, from, to, result, { quick = false } = {})
 }
 
 /** Pequeña explosión de partículas para celebraciones (conquista). */
-export async function burst(layer, x, y, color = 0xffe066, count = 10) {
+export async function burst(layer, x, y, color = hexToInt(UI.goldLight), count = 10) {
   const g = new Graphics();
   layer.addChild(g);
   const parts = [];

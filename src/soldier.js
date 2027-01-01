@@ -3,6 +3,7 @@
    Se dibujan de frente y ligeramente de tres cuartos, con luz desde la izquierda (igual que
    el resto del mapa) y sombra propia. */
 import { Container, Graphics, Text, TextStyle } from 'pixi.js';
+import { UI, hexToInt } from './visual-theme.js';
 
 const SKIN = 0xf0c49a;
 const SKIN_SH = 0xd0a077;
@@ -42,7 +43,7 @@ export function makeSoldier(color, { pose = 'idle', h = 26, emblem = 0 } = {}) {
   // correaje cruzado y cinturón
   poly([[-3.8, -16.4], [-2.6, -17.2], [3.6, -11.6], [3.2, -10.4]], LEATHER);
   g.rect(-2.8 * s, -9.6 * s, 5.6 * s, 1.7 * s).fill(LEATHER);
-  g.rect(-0.9 * s, -9.6 * s, 1.8 * s, 1.7 * s).fill(0xf6c92e);
+  g.rect(-0.9 * s, -9.6 * s, 1.8 * s, 1.7 * s).fill(hexToInt(UI.goldLight));
 
   // cuello y cabeza
   g.rect(-1.1 * s, -19.2 * s, 2.2 * s, 2 * s).fill(SKIN_SH);
@@ -88,29 +89,24 @@ export function makeSoldier(color, { pose = 'idle', h = 26, emblem = 0 } = {}) {
   return g;
 }
 
-/** Grupo de tropas en formación: hasta `maxFigures`, con número si hay más. */
-export function makeArmy(color, troops, { maxFigures = 7, emblem = 0 } = {}) {
+/** Fallback de una única unidad con su contador; la misma jerarquía que el sprite 3D. */
+export function makeArmy(color, troops) {
   const c = new Container();
-  const shown = Math.min(troops, maxFigures);
-  const rows = Math.ceil(shown / 3);
-  for (let i = 0; i < shown; i++) {
-    const row = Math.floor(i / 3);
-    const col = i % 3;
-    const s = makeSoldier(color, { h: 24 - row * 2, emblem });
-    // formación escalonada: las filas traseras se ven un poco más arriba y más pequeñas
-    s.position.set(-9 + col * 9 + row * 4, -row * 6);
-    c.addChild(s);
-  }
-  if (troops > maxFigures) {
-    const t = new Text({
-      text: `+${troops - maxFigures}`,
-      style: new TextStyle({ fontSize: 9, fontFamily: 'Baloo 2, system-ui', fontWeight: '800', fill: '#ffffff', stroke: { color: color.dark, width: 2.5 } }),
-    });
-    t.anchor.set(0.5);
-    t.position.set(0, 5);
-    t.resolution = 2;
-    c.addChild(t);
-  }
-  void rows;
+  const disc = new Graphics();
+  disc.ellipse(0, 1, 9, 3.6).fill({ color: color.fill, alpha: 0.95 });
+  disc.ellipse(0, 1, 9, 3.6).stroke({ width: 1, color: color.dark ?? color.fill, alpha: 0.95 });
+  c.addChild(disc);
+  const soldier = makeSoldier(color, { h: 30 });
+  c.addChild(soldier);
+  const label = new Text({
+    text: String(troops),
+    style: new TextStyle({ fontSize: 15, fontFamily: 'system-ui, sans-serif', fontWeight: '900', fill: '#ffffff', stroke: { color: '#10202f', width: 4 } }),
+  });
+  label.anchor.set(0.5);
+  label.position.set(0, -26);
+  label.resolution = 2;
+  c.addChild(label);
+  c.troopLabel = label;
+  c.label = 'army3d';
   return c;
 }

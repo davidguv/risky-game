@@ -155,7 +155,7 @@ class App {
       onAttack: () => this.setMode('attack'),
       onMove: () => this.setMode('move'),
       onEnd: () => this.endTurn(),
-      onFit: () => this.board?.fit(),
+      onFit: () => this.toggleOverview(),
     });
     this.hud.showLobby();
 
@@ -175,6 +175,7 @@ class App {
     terraces.forEach((t, r) => (t.id = TERRITORY_IDS[r]));
     this.board.onTerritoryTap = (id) => this.tapTerritory(id);
     this.board.onBackgroundTap = () => this.clearSelection();
+    this.board.onOverviewChange = (overview) => this.hud.setOverview(overview);
     this.board.setState(this.state, this.myId);
 
     // Volver a una sala: si tengo esa partida guardada, la reanudo (con su estado)
@@ -289,6 +290,12 @@ class App {
     this.planBots();
   }
 
+  toggleOverview() {
+    if (!this.board) return;
+    const overview = this.board.fit();
+    this.hud.setOverview(overview);
+  }
+
   /* ------------------------------------------------------------ modo en solitario */
   startSolo(botCount = 2, level = 'normal', settings = {}) {
     // aplicar el mapa elegido antes de repartir
@@ -321,6 +328,7 @@ class App {
     if (this.state.players[this.state.turn]?.id === this.myId) this.maybeTutorial();
     // la vista puede venir de la portada: reencuadrar al empezar
     this.board?.refit();
+    this.hud.setOverview(false);
     // Al arrancar en el móvil se enfoca mi territorio... salvo en los mapas temáticos, que se
     // generan para verse enteros: el zoom sobre una casilla los parte y parece que faltan trozos.
     const mine = this.state.players.find((p) => p.id === this.myId);
@@ -332,7 +340,10 @@ class App {
       // OJO: focusTerritory recalcula el zoom como fitZoom * factor, así que un factor 1.0
       // devolvía el zoom al encuadre completo y anulaba el arranque cómodo. Se pasa el factor
       // que corresponde al zoom actual para CONSERVARLO y solo centrar la vista.
-      if (first) setTimeout(() => this.board?.focusEmpire(this.myId), 320);
+      if (first) setTimeout(() => {
+        this.board?.focusEmpire(this.myId);
+        this.board?.updateTroopLabelScale();
+      }, 320);
     }
     toast(`Partida en solitario contra ${botCount} ${botCount === 1 ? 'rival' : 'rivales'} (${BOT_LEVELS[level]})`, 'good', 3200);
   }
@@ -1407,7 +1418,7 @@ ${territoryName(from)}: ${atk} · ${territoryName(to)}: ${def}`,
   openMenu() {
     const s = this.state;
     const rows = [
-      ['globe', 'Ver todo el mapa', () => (this.board.fit(), sh.close())],
+      ['globe', 'Ver todo el mapa / mi imperio', () => (this.toggleOverview(), sh.close())],
       ['flag', 'Jugadores', () => (sh.close(), this.openPlayers())],
       ['cards', 'Mis cartas', () => (sh.close(), this.openCards())],
       ['chat', 'Diálogo', () => (sh.close(), this.openChat())],

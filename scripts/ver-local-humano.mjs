@@ -1,0 +1,14 @@
+import { chromium } from 'playwright-core';
+const b = await chromium.launch({ executablePath: process.env.CHROME, args:['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--renderer-process-limit=1'] });
+const ctx = await b.newContext({ viewport:{width:390,height:844}, deviceScaleFactor:2, isMobile:true, hasTouch:true });
+const p = await ctx.newPage();
+await p.goto('http://127.0.0.1:8097/', { waitUntil:'domcontentloaded' });
+await p.waitForTimeout(2800);
+await p.fill('input[placeholder="Tu general"]', 'David').catch(()=>{});
+await p.click('text=Jugar solo contra la máquina');
+await p.waitForTimeout(1000);
+await p.click('text=A conquistar el mundo');
+await p.waitForTimeout(6000);
+await p.screenshot({ path:'/tmp/humano-local.png' });
+console.log(JSON.stringify(await p.evaluate(()=>({zoom:+(window.__risky?.board?.cam?.zoom??0).toFixed(2)}))));
+await b.close();

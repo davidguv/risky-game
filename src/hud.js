@@ -3,6 +3,7 @@ import { h, ico, colorOf } from './ui.js';
 import { COLORS, reinforcementsFor, continentsHeld, ownedTerritories } from './rules.js';
 import { territoryName, CONTINENTS } from './board.js';
 import { LOGO_SVG } from './icons.js';
+import { UI } from './visual-theme.js';
 
 export class Hud {
   constructor(root, actions) {
@@ -43,15 +44,25 @@ export class Hud {
     this.tray = h('div', { class: 'tray' }, this.hint, this.actions);
 
     this.btnCards = roundBtn('cards', 'Cartas', () => this.a.onCards());
-    this.btnBadge = h('b', { style: 'position:absolute;top:-4px;right:-6px;background:#e53e3e;color:#fff;border-radius:999px;font-size:11px;padding:0 5px;display:none' }, '0');
+    this.btnBadge = h('b', { style: `position:absolute;top:-4px;right:-6px;background:${UI.bad};color:#fff;border-radius:999px;font-size:11px;padding:0 5px;display:none` }, '0');
     this.btnCards.querySelector('.disc').style.position = 'relative';
     this.btnCards.querySelector('.disc').append(this.btnBadge);
     this.btnPlayers = roundBtn('flag', 'Jugadores', () => this.a.onPlayers());
     this.btnFit = roundBtn('globe', 'Ver todo', () => this.a.onFit());
+    this.btnFit.classList.add('fit-btn');
     this.bottom = h('div', { class: 'hud-bottom' }, this.btnCards, this.tray, this.btnPlayers);
-    this.btnFit.style.display = 'none';
     this.hudHost = document.getElementById('hud');
     this.hudHost.append(this.top, this.bottom);
+    // Control de cámara flotante: no compite por el ancho de las cuatro acciones ni de Cartas/Jugadores.
+    this.hudHost.append(this.btnFit);
+  }
+
+  setOverview(overview) {
+    const label = this.btnFit.querySelector('.lbl');
+    if (label) label.textContent = overview ? 'Mi imperio' : 'Ver todo';
+    this.btnFit.setAttribute('aria-label', overview ? 'Volver a mi imperio' : 'Ver todo el mapa');
+    this.btnFit.setAttribute('aria-pressed', String(!!overview));
+    this.btnFit.title = overview ? 'Volver a la vista de juego' : 'Ver todo el mapa';
   }
 
   setMode(mode) {
@@ -218,7 +229,7 @@ export function openBattle({ from, to, attackers, defenders, onRoll, onDone, pla
     const card = h(
       'div',
       { class: 'card' },
-      h('div', { class: 'dlg-head' }, h('div', { class: 'bust', style: 'background:#e53e3e' }, '⚔'), h('div', { style: 'flex:1' }, h('div', { class: 'dlg-title' }, 'Ataque'), h('div', { class: 'dlg-sub' }, `${playerName} ataca a ${defenderName}`)), xBtn),
+      h('div', { class: 'dlg-head' }, h('div', { class: 'bust', style: `background:${UI.bad}` }, '⚔'), h('div', { style: 'flex:1' }, h('div', { class: 'dlg-title' }, 'Ataque'), h('div', { class: 'dlg-sub' }, `${playerName} ataca a ${defenderName}`)), xBtn),
       h('div', { class: 'dice-row' }, atkDice, defDice),
       result,
       troopLine,

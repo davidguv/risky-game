@@ -8,6 +8,9 @@
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
     "test": "vitest run",
+    "test:camera": "node scripts/camera-check.mjs",
+    "test:visual": "node scripts/visual-ligero.mjs",
+    "test:p2p": "node scripts/p2p.mjs",
     "e2e": "node scripts/e2e.mjs"
   },
   "dependencies": {

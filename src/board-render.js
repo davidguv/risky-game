@@ -10,23 +10,13 @@ import { playClash, burst } from './clash.js';
 import { GRID, TILE_W, TILE_H, TILE_DEPTH, toScreen, generateIsland, regionNeighbors, mulberry32 } from './island.js';
 import { COLORS } from './rules.js';
 import { syncAdjacency } from './board.js';
+import { TERRAIN, WATER, UI, MAP_LABEL, hexToInt } from './visual-theme.js';
 
 const HW = TILE_W / 2;
 const HH = TILE_H / 2;
 
-/* Paletas de Chesstopia (meadow primero): colores planos y saturados, luz desde la izquierda. */
-// Paleta desaturada (docs/IDENTIDAD-VISUAL.md): el terreno manda y las facciones son acentos.
-// Los valores anteriores eran fluorescentes y el mapa parecia un juguete de plastico.
-// Paleta PASTEL (skill risky-art-direction): Polytopia jugable + Monument Valley sereno.
-// Nada puro ni fluorescente: todo lleva un punto de gris o de tierra.
-const PALETTES = {
-  meadow: { grass: 0xa8c9a0, forest: 0x8fb387, mountain: 0xbccfa8, side: [0x9c8467, 0x7d6a52], shallow: 0xa8d4dd, deep: 0x40697e },
-  desert: { grass: 0xe3cfa8, forest: 0xd4bd92, mountain: 0xdcc7a0, side: [0xbda07a, 0x9a8160], shallow: 0xb2dbe2, deep: 0x456d82 },
-  jungle: { grass: 0x8fb98a, forest: 0x7aa676, mountain: 0xa0c095, side: [0x8f7a5e, 0x6f5e47], shallow: 0xa4d2d6, deep: 0x3d6579 },
-  stone:  { grass: 0xbfc9ab, forest: 0xaab896, mountain: 0xc8cdb8, side: [0x9d9483, 0x7d766a], shallow: 0xa9d3dc, deep: 0x40687c },
-  isles:  { grass: 0xa2cdad, forest: 0x8dbd9a, mountain: 0xb4cfa5, side: [0xcbbd9c, 0xa89a7d], shallow: 0x9fd7dd, deep: 0x3f6b80 },
-  snow:   { grass: 0xe8eff4, forest: 0xdce7ee, mountain: 0xe3ebf1, side: [0xb9cddc, 0x96aec0], shallow: 0xbcdde8, deep: 0x4a7288 },
-};
+// Una sola paleta para terreno, agua, facciones e interfaz.
+const PALETTES = TERRAIN;
 
 function shade(color, f) {
   const r = Math.min(255, Math.max(0, Math.round(((color >> 16) & 255) * f)));
@@ -77,9 +67,9 @@ function drawWaterTile(g, p, pal, shallow, variant, depth = 0) {
   // agua quedaba como una lamina plana. El escalon se hace por profundidad, no por casilla, para
   // que el mar se oscurezca de forma continua al alejarse de la costa.
   const d = Math.max(0, Math.min(1, depth));
-  const ORILLA = 0xa8d4dd; // espuma lavada
-  const MAR = 0x6fa8bd;    // azul grisaceo
-  const OCEANO = 0x40697e; // mar abierto
+  const ORILLA = WATER.shore;
+  const MAR = WATER.sea;
+  const OCEANO = WATER.ocean;
   let color;
   if (shallow && d < 0.18) color = ORILLA;
   else if (d < 0.5) color = MAR;
@@ -629,7 +619,7 @@ export class Board {
     const cells = this.territories[r].cells;
     for (const cell of cells) {
       const p = toScreen(cell % GRID, Math.floor(cell / GRID));
-      this.cursor.poly(diamond(p.x, p.y)).stroke({ width: 3, color: 0xffe066, alpha: 0.95 });
+      this.cursor.poly(diamond(p.x, p.y)).stroke({ width: 3, color: hexToInt(UI.goldLight), alpha: 0.95 });
     }
     if (window.__riskyDebugCursor) {
       console.log('[cursor]', r, 'cells', cells.length, 'geom', this.cursor.geometry?.graphicsData?.length, 'visible', this.cursor.visible, 'alpha', this.cursor.alpha, 'parent', !!this.cursor.parent);
@@ -645,8 +635,8 @@ export class Board {
       if (r < 0) continue;
       for (const cell of this.territories[r].cells) {
         const p = toScreen(cell % GRID, Math.floor(cell / GRID));
-        this.targets.poly(diamond(p.x, p.y)).fill({ color: 0xff4d4d, alpha: 0.5 });
-        this.targets.poly(diamond(p.x, p.y)).stroke({ width: 2.5, color: 0xff2d2d, alpha: 0.95 });
+        this.targets.poly(diamond(p.x, p.y)).fill({ color: hexToInt(UI.bad), alpha: 0.38 });
+        this.targets.poly(diamond(p.x, p.y)).stroke({ width: 2.5, color: hexToInt(UI.bad), alpha: 0.95 });
       }
     }
   }
@@ -684,7 +674,6 @@ export class Board {
     });
     this.paintBorders();
     this.paintFog();
-    this.paintLabels();
     this.setCursor(this.selector);
   }
 
@@ -734,24 +723,6 @@ export class Board {
     });
   }
 
-  paintLabels() {
-    this.labels.removeChildren().forEach((c) => c.destroy());
-    const s = this.state;
-    if (!s || s.phase === 'lobby') return;
-    for (const t of this.territories) {
-      const st = s.territories[t.id];
-      if (!st?.owner) continue;
-      const p = this.centerOf(this.territories.indexOf(t));
-      const oc = this.ownerColor(st.owner);
-      const txt = new Text({ text: t.name ?? String(st.troops), style: new TextStyle({ fontSize: 11, fontFamily: 'Baloo 2, system-ui', fontWeight: '800', fill: '#ffffff', stroke: { color: oc?.dark ?? '#1a202c', width: 3 } }) });
-      txt.anchor.set(0.5);
-      txt.position.set(p.x, p.y - 14);
-      txt.rotation = this.rotated ? -Math.PI / 2 : 0;
-      txt.resolution = 2;
-      this.labels.addChild(txt);
-    }
-  }
-
   /**
    * Formación de tropas. Prefiere los soldados 3D pre-renderizados (con su animación) y cae en
    * las fichas vectoriales si el motor de objetos no está disponible. La formación es la misma
@@ -794,12 +765,12 @@ export class Board {
     this.__soldadosIdle.push(sp);
     c.addChild(sp);
 
-    // contador grande con borde: es el dato que se mira al decidir un ataque
+    // Único contador por territorio: la antigua capa `labels` repetía este mismo número.
     const texto = new Text({
       text: String(troops),
       style: new TextStyle({
         fontFamily: 'system-ui, sans-serif',
-        fontSize: 15,
+        fontSize: MAP_LABEL.baseFontPx,
         fontWeight: '900',
         fill: 0xffffff,
         stroke: { color: 0x10202f, width: 4 },
@@ -807,7 +778,9 @@ export class Board {
     });
     texto.anchor.set(0.5, 0.5);
     texto.y = -26;
+    texto.resolution = 2;
     c.addChild(texto);
+    c.troopLabel = texto;
 
     c.label = 'army3d';
     return c;
@@ -832,6 +805,7 @@ export class Board {
       this.units.addChild(army);
       this.armyByTerritory.set(t.id, army);
     });
+    this.updateTroopLabelScale();
   }
 
   /** Escenifica un ataque entre dos territorios (sin dados, con tropas moviéndose). */
@@ -849,7 +823,7 @@ export class Board {
     // de objetos no está, se usa el combate vectorial de siempre.
     const conSprites = await this.asalto3d(fromId, toId, result, opts);
     if (!conSprites) await playClash(this.fx, from, to, result, opts);
-    if (result.conquer) await burst(this.fx, b.x, b.y - 6, 0xffe066, 12);
+    if (result.conquer) await burst(this.fx, b.x, b.y - 6, hexToInt(UI.goldLight), 12);
   }
 
   /**
@@ -976,7 +950,7 @@ export class Board {
           g.poly(diamond(p.x, p.y - 10, 26, 13)).fill({ color: 0xffffff, alpha: 0.9 });
         } else {
           // recordado: velo suave, se intuye pero no se detalla
-          g.poly(diamond(p.x, p.y)).fill({ color: 0x1a365d, alpha: 0.34 });
+          g.poly(diamond(p.x, p.y)).fill({ color: hexToInt(UI.primaryDark), alpha: 0.34 });
         }
       }
       this.fogLayer.addChild(g);
@@ -990,7 +964,7 @@ export class Board {
     if (r < 0) return;
     const p = this.centerOf(r);
     // acepta id de jugador o de color
-    const oc = this.ownerColor(ownerId) ?? this.ownerColor(this.state?.territories?.[territoryId]?.owner) ?? { fill: 0x3182ce, light: 0x78a6ff, dark: 0x1b3f83 };
+    const oc = this.ownerColor(ownerId) ?? this.ownerColor(this.state?.territories?.[territoryId]?.owner) ?? { fill: UI.primary, light: '#a0bcd4', dark: UI.primaryDark };
     const { makeSoldier } = await import('./soldier.js');
     const n = Math.min(3, Math.max(1, count));
     for (let i = 0; i < n; i++) {
@@ -1043,7 +1017,7 @@ export class Board {
       };
       requestAnimationFrame(step);
     });
-    await burst(this.fx, p.x, p.y - 6, oc?.light ? parseInt(oc.light.slice(1), 16) : 0xffe066, 14);
+    await burst(this.fx, p.x, p.y - 6, oc?.light ? parseInt(oc.light.slice(1), 16) : hexToInt(UI.goldLight), 14);
   }
 
   /* ------------------------------------------------------------ interacción */
@@ -1166,20 +1140,29 @@ export class Board {
     this.cam.zoom = z;
     this.cam.x = sx - before.x * z;
     this.cam.y = sy - before.y * z;
+    // Salir del mapa completo al acercar; no hay que quedar atrapado en la vista general.
+    if (this.overview && z > this.fitInfo.fitZoom * 1.02) {
+      this.overview = false;
+      this.onOverviewChange?.(false);
+    }
+    this.updateTroopLabelScale();
   }
 
   /** Fuerza un reencuadre (al empezar partida o cambiar de tamaño). */
   refit() {
     this.didFit = false;
+    this.overview = false;
     this.resize();
   }
 
-  /** «Ver todo»: encuadre completo del mapa. */
+  /** Alterna mapa completo y vista de juego; devuelve el modo activo. */
   fit() {
+    this.overview = !this.overview;
     this.didFit = false;
-    this.fullView = true;
     this.resize();
-    this.fullView = false;
+    if (!this.overview && this.state && this.me) this.focusEmpire(this.me);
+    this.updateTroopLabelScale();
+    return this.overview;
   }
 
   /** Asegura que un territorio está dentro del área visible; si no, desplaza la cámara. */
@@ -1283,27 +1266,12 @@ export class Board {
     this.minZoom = fitZoom * 0.9;
     this.maxZoom = 3.4;
 
-    // 4) En vertical se arranca ACERCADO (como Polytopia en móvil): se ve tu territorio con
-    //    detalle y se panea; «ver todo» vuelve al encuadre completo cuando quieras.
-    const portrait = h > w * 1.1;
-    void portrait;
-    // Mapas temáticos: llenar el hueco manteniendo todo visible. El factor 0,98 evita recortes
-    // por el grosor de la casilla y deja un margen mínimo.
-    // El mundo es 2:1 y la pantalla del móvil es vertical: el encuadre completo lo deja en una
-    // franja con casillas de 4 px, imposibles de tocar. Se garantiza un mínimo legible (casilla
-    // de ~14 px) y se deja el resto al paneo; «ver todo» sigue disponible para la vista global.
-    // En vertical el mundo NO se muestra entero: 42 territorios en 390 px son 7 px cada uno y no
-    // se puede ni tocar. Se arranca con casilla de ~22 px (zoom ~1,1) y el jugador panea; el
-    // botón «ver todo» sigue estando para la vista global.
-    // Cuidado con la trampa que hubo aquí: el mapa del MUNDO también tiene customBounds (su caja
-    // de tierra), así que no basta con mirar customBounds para saber si es temático. Se decide
-    // por `this.thematic`, que es el dato bueno.
-    const CÓMODO = portrait && !this.thematic ? 22 / TILE_W : 0;
-    const zoomIn = this.thematic
-      ? fitZoom // temáticos: el mapa entero, que son pequeñas masas y se leen bien
-      : Math.max(fitZoom, CÓMODO);
-    if (window.__riskyDebugZoom) console.log('[zoom] thematic', this.thematic, 'portrait', portrait, 'fit', fitZoom.toFixed(3), 'comodo', CÓMODO.toFixed(3), 'zoomIn', zoomIn.toFixed(3), 'didFit', this.didFit); // mundo: al menos casilla de 22 px, y se panea
-    // al acercar por encima del encuadre completo, el centro de atención es el territorio propio
+    // En móvil se privilegia jugar con legibilidad; el mapa completo queda a un toque.
+    // Medido sobre la misma partida: 6 px es ilegible y 46 px deja solo 6/42 territorios visibles.
+    const comfortableTilePx = 30;
+    const comfortable = !this.thematic ? comfortableTilePx / TILE_W : 0;
+    const zoomIn = this.overview || this.thematic ? fitZoom : Math.max(fitZoom, comfortable);
+    if (window.__riskyDebugZoom) console.log('[zoom]', { thematic: this.thematic, overview: this.overview, fitZoom, zoomIn });
     this.necesitaCentrar = zoomIn > fitZoom * 1.02;
 
     if (!this.didFit) {
@@ -1316,6 +1284,25 @@ export class Board {
       this.didFit = true;
     }
     this.fitInfo = { fitZoom, box: b, availW, availH };
+    this.updateTroopLabelScale();
+  }
+
+  /** Mantiene los contadores entre 12 y 18 px en pantalla sin deformar soldados ni territorios. */
+  updateTroopLabelScale() {
+    if (!this.armyByTerritory) return;
+    const zoom = this.cam?.zoom || 1;
+    const scale = clamp(
+      clamp(MAP_LABEL.baseFontPx * zoom, MAP_LABEL.minScreenPx, MAP_LABEL.maxScreenPx) / (MAP_LABEL.baseFontPx * zoom),
+      0.05,
+      20,
+    );
+    if (this.troopLabelScale === scale) return;
+    this.troopLabelScale = scale;
+    for (const army of this.armyByTerritory.values()) {
+      const label = army.troopLabel;
+      if (!label || label.destroyed) continue;
+      label.scale.set(scale / (army.scale?.x || 1));
+    }
   }
 
   /**
@@ -1345,6 +1332,7 @@ export class Board {
   tick(dt) {
     this.waterFx?.tick(dt ?? 1);
     this.animarSoldados(dt ?? 1);
+    this.updateTroopLabelScale();
     this.world.scale.set(this.cam.zoom);
     this.world.rotation = this.rotated ? Math.PI / 2 : 0;
     this.world.position.set(this.cam.x, this.cam.y);
@@ -1355,9 +1343,9 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 /* ------------------------------------------------------------ decoración */
 function pine(g, p, s, snowy = false) {
-  const a = snowy ? 0x2b5d4a : 0x2f855a;
-  const b = snowy ? 0x1f4a3b : 0x276749;
-  const c = snowy ? 0x356d58 : 0x38a169;
+  const a = snowy ? 0x487a6e : 0x6ea89a;
+  const b = snowy ? 0x365f56 : 0x487a6e;
+  const c = snowy ? 0x6f9f92 : 0x9ccabd;
   g.rect(p.x - 1.4 * s, p.y - 6 * s, 2.8 * s, 6 * s).fill(0x7b4f2c);
   g.poly([p.x, p.y - 22 * s, p.x - 8 * s, p.y - 4 * s, p.x, p.y - 4 * s]).fill(a);
   g.poly([p.x, p.y - 22 * s, p.x + 8 * s, p.y - 4 * s, p.x, p.y - 4 * s]).fill(b);
@@ -1371,15 +1359,15 @@ function pine(g, p, s, snowy = false) {
 function tree(g, p, s, snowy = false) {
   if (snowy) {
     g.rect(p.x - 1.4 * s, p.y - 5 * s, 2.8 * s, 5 * s).fill(0x6b4423);
-    g.circle(p.x - 4 * s, p.y - 11 * s, 6 * s).fill(0x2b5d4a);
-    g.circle(p.x + 4 * s, p.y - 10 * s, 5 * s).fill(0x1f4a3b);
-    g.circle(p.x, p.y - 15 * s, 5.5 * s).fill(0x356d58);
+    g.circle(p.x - 4 * s, p.y - 11 * s, 6 * s).fill(0x487a6e);
+    g.circle(p.x + 4 * s, p.y - 10 * s, 5 * s).fill(0x365f56);
+    g.circle(p.x, p.y - 15 * s, 5.5 * s).fill(0x6f9f92);
     return;
   }
   g.rect(p.x - 1.4 * s, p.y - 5 * s, 2.8 * s, 5 * s).fill(0x6b4423);
-  g.circle(p.x - 4 * s, p.y - 11 * s, 6 * s).fill(0x3aa845);
-  g.circle(p.x + 4 * s, p.y - 10 * s, 5 * s).fill(0x2f8f3a);
-  g.circle(p.x, p.y - 15 * s, 5.5 * s).fill(0x4fbb58);
+  g.circle(p.x - 4 * s, p.y - 11 * s, 6 * s).fill(0x6ea89a);
+  g.circle(p.x + 4 * s, p.y - 10 * s, 5 * s).fill(0x487a6e);
+  g.circle(p.x, p.y - 15 * s, 5.5 * s).fill(0x9ccabd);
 }
 
 function mountain(g, p, snowy = false, s = 0.72) {

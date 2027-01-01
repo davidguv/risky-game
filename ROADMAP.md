@@ -21,9 +21,28 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
 - Mapas continentales de verdad (costa irregular, mares, relieve) y mapa del mundo encuadrado
   a la tierra, sin giro y con visión completa al arrancar
 - Indicador de red: conectado, participantes en línea y ruta (red local / IP pública / relé)
-- Bots jugables en cualquier mapa; partidas que ya no se quedan en bucle (60/60 terminan)
+- Bots jugables en cualquier mapa.
+
+## Hecho (rescate visual, 2027-01-01)
+- Dirección única: Risk sereno, legible como Polytopia y pastel como Monument Valley.
+- `src/visual-theme.js` centraliza terreno, agua, facciones y UI; retirada `src/palette.js`,
+  que estaba muerta y contradecía la paleta activa.
+- Vista de juego de 30 px/casilla, centrada en el imperio; botón flotante «Ver todo / Mi imperio».
+  Corregido el antiguo `fullView`, que se activaba pero `resize()` lo ignoraba.
+- Eliminado el contador duplicado por territorio; el fallback vectorial usa la misma unidad y
+  jerarquía que el sprite 3D. Contadores limitados a 12–18 px en pantalla.
+- `scripts/camera-check.mjs`: regresión con toques reales en 360×740, 390×844 y 1360×820.
+- Verificado: 23 tests, build, cámara/HUD, visual ligera, tutorial/asalto, idle, full-check,
+  estrés y P2P real con reparto idéntico 42/42.
+
+## Problema abierto reproducido (no causado por el rescate visual)
+- `node scripts/sim.mjs 12 1200`: terminan 8/12; las partidas 4j 2, 5, 8 y 11 superan 1200 turnos.
+  El commit base 9de5265 reproduce el mismo 8/12. Investigación separada en curso; no dar por
+  válida una tanda que exigía 60/60 sin resolver o acotar este atasco.
 
 ## Pendiente
+- [ ] Diagnosticar y corregir el atasco de partidas simuladas de 4 jugadores (8/12 terminan).
+- [ ] Reducir los más de cien scripts de diagnóstico a una batería mantenida; archivar los de un solo uso.
 - [ ] PeerServer propio para salas fiables (o sala con id aleatorio por sesión en vez del código).
 - [ ] Reabrir sala conservando el rol de anfitrión al recargar (funciona si el id está libre).
 
