@@ -77,8 +77,21 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
 - El historial antiguo conserva su interpretación. Las versiones anteriores
   ignoran el nuevo indicador del canje tardío: **no mezclar versiones** sin
   una política de compatibilidad y su prueba.
-- Pendiente: auditar la entrega de cartas después de conquistar (la versión
-  actual solo reparte la mano inicial).
+
+
+## Candidata: mazo de conquista (solo QA)
+
+- En `?test=1&conquest-cards=1`, el reparto incluye un mazo barajado una vez.
+  Da una carta al cambiar el dueño de un territorio, no por una tirada sin
+  conquista ni por mover tropas después. Se reciclan canjes y cartas de
+  jugadores eliminados. Las partidas antiguas no cambian al reproducirse.
+- `npm run test:p2p:turns` activa la variante en el anfitrión y compara dueño,
+  manos y pilas en los tres clientes tras una conquista reproducible.
+- **No activar por defecto:** `CONQUEST_CARDS=1 node scripts/sim.mjs 60 1200`
+  terminó solo 26/60 partidas sin errores de conservación de cartas. Subir el
+  tope de dados de los bots mejoró a 33/60, todavía insuficiente; no se incluyó.
+  Sin activar el mazo terminan 60/60. Separar el equilibrio de la implementación
+  y acordar reglas antes de cambiar la frecuencia o los bonos.
 
 ## Candidata: recuperar la conexión de una partida
 

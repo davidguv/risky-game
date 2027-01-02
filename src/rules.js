@@ -79,13 +79,30 @@ function placeClaim(state, playerId) {
   if (best) state.territories[best].troops += 1;
 }
 
+/** Roba una carta por conquista. Las pilas se reemplazan para que el plan
+ * de un bot no pueda mutar la partida real al simular sus ataques. */
+function drawConquestCard(state, player) {
+  if (!state.cards) return; // registros anteriores al mazo de conquista
+  let { deck, discard } = state.cards;
+  if (!deck.length) [deck, discard] = [discard, []];
+  if (!deck.length) return;
+  player.hand = [...player.hand, { id: deck[0] }];
+  state.cards = { deck: deck.slice(1), discard };
+}
+
+function discardCards(state, ids) {
+  if (state.cards && ids.length) {
+    state.cards = { ...state.cards, discard: [...state.cards.discard, ...ids] };
+  }
+}
+
 /* ---------------------------------------------------------------- reducer */
 /**
  * Aplica una acción a un estado (mutándolo) y devuelve { error } o null.
  * Acciones:
  *  - 'join'      { player: {id,name,color,avatar} }
  *  - 'leave'     { playerId }
- *  - 'start'     { seed, order:[playerId], claims:[territorio|'comodin'], troops:{territorio:n}, hands:{playerId:[cartas]} , turn }
+ *  - 'start'     { seed, order:[playerId], claims:[territorio|'comodin'], troops:{territorio:n}, hands:{playerId:[cartas]}, deck?:[id], turn }
  *  - 'reinforce' { territories:[ids], armies }         (fase draft)
  *  - 'trade'     { cards:[c1,c2,c3], resumeDraft?:true }
  *  - 'attack'    { from, to, dice:[tropasDefensorasPerdidas, tropasAtacantesPerdidas] }
@@ -146,7 +163,7 @@ export function applyAction(state, action) {
       }
       for (const [pid, hand] of Object.entries(action.hands ?? {})) {
         const p = state.players.find((x) => x.id === pid);
-        if (p) p.hand = hand;
+        if (p) p.hand = hand.map((card) => ({ ...card }));
       }
       // Garantiza estadísticas en todos los jugadores, vengan de 'join' o de un 'start' directo
       for (const p of state.players) {
@@ -158,6 +175,7 @@ export function applyAction(state, action) {
       state.phase = PHASE.DRAFT;
       state.pending = reinforcementsFor(state, state.players[state.turn].id);
       state.tradeCount = 0;
+      state.cards = action.deck ? { deck: action.deck.slice(), discard: [] } : null;
       state.log = action.log ?? [];
       return null;
     }
@@ -192,6 +210,7 @@ export function applyAction(state, action) {
       const wilds = action.cards.length - ter.length;
       if (wilds > 1 && ter.length < 2) return { error: 'Cómo mucho un comodín' };
       me.hand = rest;
+      discardCards(state, action.cards);
       const bonus = tradeValue(state.tradeCount);
       // +2 tropas en cada territorio usado, siempre que sea tuyo
       for (const t of ter) if (state.territories[t]?.owner === me.id) state.territories[t].troops += 2;
@@ -222,6 +241,7 @@ export function applyAction(state, action) {
         state.territories[action.to] = { owner: me, troops: 1 };
         state.territories[action.from].troops = Math.max(1, state.territories[action.from].troops);
         state.lastConquest = action.to;
+        drawConquestCard(state, state.players[state.turn]);
       }
       return null;
     }
@@ -265,6 +285,7 @@ export function applyAction(state, action) {
         let keep = state.turn;
         state.players = state.players.filter((p, i) => {
           if (!sinTierra.has(p.id)) return true;
+          discardCards(state, p.hand.map(({ id }) => id));
           if (i <= keep) keep -= 1;
           return false;
         });
@@ -338,7 +359,7 @@ export function newState(roomCode, settings = {}) {
  * con 1 tropa y reparte las tropas de inicio clásicas (20/25/30/35/40 según jugadores) en ronda.
  * Devuelve los datos que viaja dentro de la acción 'start'.
  */
-export function dealInitialState(state, seed, order0 = null) {
+export function dealInitialState(state, seed, order0 = null, { conquestCards = false } = {}) {
   const rnd = mulberry32(seed);
   const order = order0 ? [...order0] : shuffle([...state.players.map((p) => p.id)], rnd);
   const pool = shuffle([...mapTerritoryIds()], rnd);
@@ -378,7 +399,13 @@ export function dealInitialState(state, seed, order0 = null) {
     const mine = shuffle(mapTerritoryIds().filter((t) => owner[t] === pid), rnd);
     hands[pid] = mine.slice(0, 3).map((t) => ({ id: t }));
   }
-  return { order, owner, troops, hands, turn: 0 };
+  const deal = { order, owner, troops, hands, turn: 0 };
+  if (!conquestCards) return deal;
+  // El emisor del start baraja una vez y comparte el orden con toda la sala.
+  // Una copia por territorio y un comodín, acorde con el identificador de carta.
+  const dealt = new Set(Object.values(hands).flatMap((hand) => hand.map(({ id }) => id)));
+  const deck = shuffle([...mapTerritoryIds().filter((id) => !dealt.has(id)), 'comodin'], rnd);
+  return { ...deal, deck };
 }
 
 export function mulberry32(a) {

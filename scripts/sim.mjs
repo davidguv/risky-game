@@ -39,6 +39,10 @@ function checkInvariants(s, game, turn) {
   if (s.phase === PHASE.DRAFT && s.pending <= 0) problems.push('fase draft sin refuerzos');
   if (s.phase === PHASE.ATTACK && s.pending > 0) problems.push(`fase attack con ${s.pending} pendientes`);
   if (!s.players.length) problems.push('sin jugadores');
+  if (s.cards) {
+    const ids = [...s.cards.deck, ...s.cards.discard, ...s.players.flatMap((p) => p.hand.map((c) => c.id))];
+    if (ids.length !== 43 || new Set(ids).size !== 43) problems.push('el mazo perdió o duplicó cartas');
+  }
   if (s.turn < 0 || s.turn >= s.players.length) problems.push(`turno fuera de rango: ${s.turn}/${s.players.length}`);
   for (const p of problems) fail(game, turn, p);
   return problems.length === 0;
@@ -50,7 +54,7 @@ function playGame(game, { players = 3, level = 'normal' } = {}) {
   const random = mulberry32(seed);
   const s = newState('sim' + game);
   s.players = Array.from({ length: players }, (_, i) => ({ id: `p${i}`, name: `J${i}`, color: 'carmesi', hand: [] }));
-  const deal = dealInitialState(s, seed);
+  const deal = dealInitialState(s, seed, null, { conquestCards: process.env.CONQUEST_CARDS === '1' });
   const startErr = applyAction(s, { type: 'start', ...deal });
   if (startErr) return { error: `start: ${startErr.error}` };
 

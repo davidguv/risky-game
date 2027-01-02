@@ -20,8 +20,8 @@ async function newPlayer(viewport, hasTouch = false) {
   return page;
 }
 const current = (page) => page.evaluate(() => {
-  const { territories, players, turn, phase, pending, round, tradeCount } = window.__risky.state;
-  return { territories, players, turn, phase, pending, round, tradeCount };
+  const { territories, players, turn, phase, pending, round, tradeCount, cards } = window.__risky.state;
+  return { territories, players, turn, phase, pending, round, tradeCount, cards };
 });
 // El test mide sincronización y HUD, no animación. Evita saturar SwiftShader
 // con tres tableros a 40 FPS en runners de un solo núcleo.
@@ -33,7 +33,10 @@ const click = (page, label) => page.getByRole('button', { name: label, exact: tr
 
 try {
   const host = await newPlayer({ width: 1360, height: 820 });
-  await host.goto(url.href, { waitUntil: 'commit' });
+  const hostUrl = new URL(url);
+  hostUrl.searchParams.set('test', '1');
+  hostUrl.searchParams.set('conquest-cards', '1');
+  await host.goto(hostUrl.href, { waitUntil: 'commit' });
   await throttle(host);
   await host.locator('#scene-root .card input.input').first().fill('Anfitrión');
   await host.locator('#scene-root .card .btn.primary.big').click();
@@ -141,6 +144,31 @@ try {
     await agreeAt(i + 1, 'draft', order[1 - i]);
     console.log(`OK: ${active === host ? 'anfitrión' : 'invitado'} canjea +${bonus}, reparte y cede el turno; tres estados idénticos`);
   }
+  // Lógica de red: publica una ronda de dados ya resuelta con el mismo
+  // mensaje que usa un asalto; las pruebas de asalto cubren los controles.
+  await click(guest, 'Repartir');
+  const beforeConquest = await agreeAt(2, 'attack', ids[1]);
+  const conquest = await guest.evaluate(() => {
+    const a = window.__risky;
+    for (const [from, t] of Object.entries(a.state.territories)) {
+      if (t.owner !== a.myId || t.troops < 2) continue;
+      const to = a.legalTargetsFor(from).find((id) => a.state.territories[id].troops === 1);
+      if (to) return { from, to };
+    }
+    return null;
+  });
+  assert(conquest, 'la partida sembrada ofrece una conquista de un dado');
+  await guest.evaluate(({ from, to }) => {
+    window.__risky.act({ type: 'attack', from, to, dice: [1, 0] });
+  }, conquest);
+  await Promise.all(pages.map((page) => page.waitForFunction(
+    ({ to, id }) => window.__risky.state.territories[to].owner === id,
+    { to: conquest.to, id: ids[1] },
+  )));
+  const afterConquest = await agreeAt(2, 'attack', ids[1]);
+  assert.deepEqual(afterConquest.players[afterConquest.turn].hand, [{ id: beforeConquest.cards.deck[0] }]);
+  assert.deepEqual(afterConquest.cards.deck, beforeConquest.cards.deck.slice(1));
+  console.log('OK: una conquista entrega exactamente una carta y los tres mazos coinciden');
   assert.deepEqual(errors, []);
 } finally {
   await b.close();

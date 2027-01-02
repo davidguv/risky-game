@@ -30,6 +30,9 @@ import { generateThematicLand } from './mapgen-land.js';
 import { activateMap, resetMap } from './board.js';
 import { h, ico, toast, sheet, dialog, colorOf, dieFace, closeTop, hasOverlay } from './ui.js';
 
+// Solo QA hasta validar el equilibrio de partidas completas con el mazo.
+const conquestCards = TEST_MODE && new URLSearchParams(location.search).get('conquest-cards') === '1';
+
 document.getElementById('favicon').href = FAVICON;
 initSound();
 // WebAudio necesita un gesto del usuario
@@ -317,7 +320,7 @@ class App {
     this.state.players.unshift({ id: UID, name: me.name, color: me.color, avatar: me.avatar, hand: [] });
     // el humano abre siempre la partida en solitario: nada de mirar jugar al bot antes de tocar
     const order = this.state.players.map((p) => p.id);
-    this.act({ type: 'start', ...dealInitialState(this.state, Math.floor(Math.random() * 2 ** 31), order) });
+    this.act({ type: 'start', ...dealInitialState(this.state, Math.floor(Math.random() * 2 ** 31), order, { conquestCards }) });
     this.onStarted();
     this.hud.showGame();
     this.lastTurn = null;
@@ -1096,7 +1099,7 @@ class App {
   startGame() {
     if (!this.isHost) return toast('Solo el anfitrión puede empezar');
     if (this.state.players.length < MIN_PLAYERS) return toast('Falta un rival');
-    this.act({ type: 'start', ...dealInitialState(this.state, Math.floor(Math.random() * 2 ** 31)) });
+    this.act({ type: 'start', ...dealInitialState(this.state, Math.floor(Math.random() * 2 ** 31), null, { conquestCards }) });
     toast('¡A conquistar el mundo!', 'good');
   }
 
@@ -1503,7 +1506,7 @@ ${territoryName(from)}: ${atk} · ${territoryName(to)}: ${def}`,
     const tradeBtn = h('button', { class: 'btn primary big', style: 'width:100%;margin-top:8px' }, 'Elige 3 cartas');
     const paint = () => {
       hand.innerHTML = '';
-      if (!me.hand.length) hand.append(h('p', { class: 'muted small center' }, 'Aún no tienes cartas. Conquista territorios para ganarlas.'));
+      if (!me.hand.length) hand.append(h('p', { class: 'muted small center' }, s.cards ? 'Aún no tienes cartas. Conquista territorios para ganarlas.' : 'No te quedan cartas en esta partida.'));
       for (const card of me.hand) {
         const wild = card.id === 'comodin';
         const el = h(
@@ -1533,7 +1536,7 @@ ${territoryName(from)}: ${atk} · ${territoryName(to)}: ${def}`,
       sh.close();
     };
     const sh = sheet('Tus cartas', [
-      h('p', { class: 'muted small' }, 'Cambia tres cartas (mismo símbolo o tres territorios distintos, con hasta un comodín) por tropas extra. Si la carta es de un territorio tuyo, además +2 tropas allí.'),
+      h('p', { class: 'muted small' }, 'Cambia tres cartas de territorio, o dos y un comodín, por tropas extra. Si la carta es de un territorio tuyo, además +2 tropas allí.'),
       hand,
       info,
       tradeBtn,
@@ -1574,7 +1577,7 @@ ${territoryName(from)}: ${atk} · ${territoryName(to)}: ${def}`,
       ['flag', 'Refuerzos', 'Cada turno recibes territorios/3 (mínimo 3) más el bonus de cada continente completo. Toca tus territorios para colocar tropas.'],
       ['sword', 'Ataques', 'Toca uno de tus territorios con 2+ tropas y luego un vecino enemigo. Hasta 3 dados atacan y 2 defienden; en los empates gana el defensor.'],
       ['hand', 'Movimiento', 'Una sola maniobra al final de tu turno entre territorios propios conectados.'],
-      ['cards', 'Cartas', 'Cada conquista da una carta: cambia tres por tropas (4, 6, 8, 10, 12, 15…).'],
+      ['cards', 'Cartas', this.state.cards ? 'Cada conquista da una carta si quedan en el mazo. Cambia tres por tropas (4, 6, 8, 10, 12, 15…).' : 'Cambia tres cartas de la mano inicial por tropas (4, 6, 8, 10, 12, 15…).'],
       ['globe', 'P2P', 'No hay servidor de juego. El anfitrión reparte, tira los dados y comparte el estado por WebRTC.'],
     ];
     sheet('Cómo se juega', [
