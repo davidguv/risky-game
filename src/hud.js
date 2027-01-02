@@ -16,7 +16,7 @@ export class Hud {
   build() {
     this.root.innerHTML = '';
     const top = h('div', { class: 'hud-top' });
-    this.btnMenu = h('button', { class: 'icon-disc', 'aria-label': 'Menú', title: 'Menú' }, '☰');
+    this.btnMenu = h('button', { class: 'icon-disc', 'aria-label': 'Menú', title: 'Menú', html: ico('menu') });
     this.btnMenu.onclick = () => this.a.onMenu();
     // Rótulos CORTOS: en un móvil de 390 px los cuatro datos ocupan 209 px y el hueco útil es
     // menor, así que «Refuerzos» y «Territorio» se pegaban uno a otro. Con 4 letras caben
@@ -182,11 +182,8 @@ export class Hud {
     this.bReinforce.disabled = !(myTurn && phase === 'draft');
     this.bAttack.disabled = !(myTurn && (phase === 'attack' || phase === 'draft'));
     this.bMove.disabled = !(myTurn && (phase === 'move' || phase === 'attack'));
-    this.bEnd.disabled = !myTurn || phase === 'done';
-    const endLabel = phase === 'draft' && state.pending > 0 ? 'Pasar' : 'Terminar';
-    const lbl = this.bEnd.querySelectorAll('span')[1];
-    if (lbl && lbl.textContent !== endLabel) lbl.textContent = endLabel;
-    this.bEnd.disabled = !myTurn;
+    this.bEnd.disabled = !myTurn || phase === 'done' || state.pending > 0;
+    this.bEnd.title = myTurn && state.pending > 0 ? 'Reparte tus refuerzos antes de terminar' : '';
     if (me) {
       this.btnBadge.textContent = String(me.hand.length);
       this.btnBadge.style.display = me.hand.length ? 'block' : 'none';

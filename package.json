@@ -9,6 +9,7 @@
     "build": "node scripts/build.mjs",
     "test": "vitest run",
     "test:camera": "node scripts/camera-check.mjs",
+    "test:hud": "node scripts/hud-layout.mjs",
     "test:visual": "node scripts/visual-ligero.mjs",
     "test:p2p": "node scripts/p2p.mjs",
     "test:p2p:turns": "node scripts/p2p-turns.mjs",

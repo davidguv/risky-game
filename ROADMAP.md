@@ -121,6 +121,24 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
 - No cubre pérdida del proceso anfitrión y liberación del código, recarga con
   acciones locales sin confirmar ni reconciliación de historiales divergentes.
 
+## Candidata: HUD estrecho y modo espectador
+
+- El nombre de turno ocupa solo el espacio sobrante; los números y el
+  indicador de red tienen su propia columna. El nombre completo sigue en el
+  tooltip. Las cuatro acciones conservan ancho uniforme y «Terminar» queda
+  deshabilitado hasta colocar refuerzos. El aviso de espectador va debajo del
+  marcador, sin tapar la fila. El menú usa SVG y «Tu turno» ya no aparece dos
+  veces al empezar en solitario.
+- `npm run test:hud` mide cuatro anchos (320, 360, 390 y 1360 px) en reparto,
+  ataque y espectador con un nombre largo, rondas de cuatro cifras y red 6/6.
+  En producción, a 320 px los accesos de Cartas/Jugadores quedaban recortados
+  y el aviso de espectador invadía el marcador; en la candidata, el ancho
+  mínimo de las acciones es 46 px y las 12 combinaciones quedan dentro de
+  pantalla sin solapes. Se conservan 30 px/casilla en la vista de juego.
+- Comparación reproducible: `BASE_REF=origin/main REPORT_ONLY=1 npm run test:hud`
+  con el build servido. `HUD_SHOTS` guarda una captura de 360 px si se indica
+  un directorio dedicado.
+
 ## Pendiente
 - [ ] Reducir los más de cien scripts de diagnóstico a una batería mantenida; archivar los de un solo uso.
 - [ ] PeerServer propio para salas fiables (o sala con id aleatorio por sesión en vez del código).

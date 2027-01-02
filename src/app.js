@@ -303,8 +303,6 @@ class App {
     if (settings.mapId) this.applyMap(settings.mapId, Math.floor(Math.random() * 9999));
     this.clearHome();
     this.clearLobby();
-    this.clearHome();
-    this.clearLobby();
     this.solo = { bots: [], level };
     this.state = newState('solo' + randomCode(3), { fog: !!settings.fog });
     this.state.id = 0;
@@ -320,11 +318,8 @@ class App {
     this.state.players.unshift({ id: UID, name: me.name, color: me.color, avatar: me.avatar, hand: [] });
     // el humano abre siempre la partida en solitario: nada de mirar jugar al bot antes de tocar
     const order = this.state.players.map((p) => p.id);
-    this.act({ type: 'start', ...dealInitialState(this.state, Math.floor(Math.random() * 2 ** 31), order, { conquestCards }) });
-    this.onStarted();
-    this.hud.showGame();
     this.lastTurn = null;
-    this.render();
+    this.act({ type: 'start', ...dealInitialState(this.state, Math.floor(Math.random() * 2 ** 31), order, { conquestCards }) });
     // el tutorial solo tiene sentido cuando es TU turno; si empieza el bot, espera
     if (this.state.players[this.state.turn]?.id === this.myId) this.maybeTutorial();
     // la vista puede venir de la portada: reencuadrar al empezar

@@ -26,6 +26,7 @@ const GREY = ['#e2e8f0', '#94a3b8'];
 const lit = (pts, [light, dark]) => poly(pts, dark) + poly(pts, light);
 
 const SHAPES = {
+  menu: [16, 29, 42].map((y) => rect(10, y, 44, 6, 'currentColor', 3)).join(''),
   // dados: uno para ataque (rojo) y otro para defensa (azul)
   dieAtk: `
     ${lit(starPts(32, 32, 27, 15, 6, -90), RED)}

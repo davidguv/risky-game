@@ -264,20 +264,25 @@ p {
 .hud-top .stats {
   flex: 1 1 auto;
   min-width: 0;
-  display: flex;
-  justify-content: space-evenly;
-  align-items: flex-start;
-  /* hueco mínimo garantizado: en 390 px los rótulos largos se pegaban («REFUERZOSTERRITORIO») */
-  gap: 6px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, max-content);
+  gap: clamp(5px, 2vw, 22px);
+  align-items: start;
   padding: 0 4px;
+  max-width: 480px;
+  margin-inline: auto;
 }
-
-/* cada dato con su etiqueta no debe partirse en dos líneas */
 .hud-top .stats > * {
   white-space: nowrap;
-  flex: 0 1 auto;
   min-width: 0;
 }
+.hud-top .stat:first-child b {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .stat {
   display: flex;
   flex-direction: column;
@@ -342,6 +347,7 @@ p {
 .tray {
   flex: 1;
   max-width: 560px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -360,7 +366,7 @@ p {
 }
 .tray-actions {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 .tray-actions .btn {
@@ -452,6 +458,20 @@ p {
 .fit-btn .lbl {
   max-width: 64px;
   font-size: 10px;
+}
+
+@media (max-width: 420px) {
+  .hud-top { gap: 5px; padding-inline: 8px; }
+  .hud-top .stats { gap: 6px; padding-inline: 0; }
+  .hud-top .stat b { font-size: 16px; }
+  .hud-top .stat small { font-size: 9px; }
+  .hud-bottom { gap: 5px; }
+  .hud-bottom .round-btn { flex-basis: 44px; padding-inline: 0; }
+  .hud-bottom .round-btn .disc { width: 44px; height: 44px; }
+  .tray { padding: 8px 6px; }
+  .tray-hint { font-size: 13px; }
+  .tray-actions { gap: 4px; }
+  .tray-actions .btn { font-size: 11px; padding-inline: 1px; border-radius: 12px; }
 }
 
 /* ---------- diálogos ---------- */
@@ -904,7 +924,8 @@ p {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  top: 6px;
+  top: calc(100% + 6px);
+  pointer-events: none;
   background: #553c9a;
   color: #fff;
   font-size: 11px;
