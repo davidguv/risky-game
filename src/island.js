@@ -10,9 +10,7 @@ import { TERR_POS } from './terr-pos.js';
 import { TERRITORIES, CONTINENT_OF, neighbors } from './board.js';
 
 export const GRID = 64;
-export const TILE_W = 40;
-export const TILE_H = 24;
-export const TILE_DEPTH = 11;
+export { TILE_W, TILE_H, TILE_DEPTH, toScreen } from './tile-geometry.js';
 
 export function mulberry32(a) {
   return function () {
@@ -22,25 +20,6 @@ export function mulberry32(a) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-// Proyección HEXAGONAL (estilo Polytopia): cada casilla se dibuja como un hexágono regular
-// apaisado de 40 px de ancho, en rejilla "pointy-top". La fórmula es la misma que la isométrica
-// (x-y, x+y) pero escalada para que la huella sea un hexágono en vez de un rombo.
-export const toScreen = (x, y) => ({ x: (x - y) * (TILE_W / 2), y: (x + y) * (TILE_H / 2) });
-
-/** Vértices del hexágono de una casilla, en coordenadas del mundo. */
-export function hexPoints(cx, cy, w = TILE_W) {
-  const r = w / 2;          // radio horizontal
-  const h = (w / 2) * (24 / 40); // altura del hexágono (proporción del tablero)
-  return [
-    [cx - r, cy],
-    [cx - r / 2, cy - h],
-    [cx + r / 2, cy - h],
-    [cx + r, cy],
-    [cx + r / 2, cy + h],
-    [cx - r / 2, cy + h],
-  ];
 }
 
 export const CLIMATE_BY_CONTINENT = {

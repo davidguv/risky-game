@@ -45,14 +45,23 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
   `npm test` (26 tests) y `node scripts/sim.mjs 60 1200` (60/60; máximo 271
   turnos). Esto cubre las partidas del simulador, no todos los mapas o modos.
 
-## Siguiente prioridad: prototipo de mapa
+## Candidata: tablero y controles
 
-- Separar la forma geográfica, la geometría de tesela y el grafo de juego. Validar
-  que no haya huecos, solapes ni selecciones ambiguas.
-- No sustituir el mapa estable hasta comprobar continuidad y reparto legible de
-  los 42 territorios, conservar el grafo clásico (incluidos los pasos marítimos)
-  y comparar cámara, selección y HUD en móvil y escritorio. Mantener las reglas,
-  el multijugador y la identidad visual; no añadir un minimapa.
+- La cara, costa, bordes y selección comparten `src/tile-geometry.js`. Cambia la
+  superficie, no la distribución de los 42 territorios ni la adyacencia efectiva.
+- Pruebas: 4.096 centros, seis aristas y 30.000 muestras sin huecos ni solapes.
+  `scripts/tile-input-check.mjs` prueba toque físico en costa y tierra usando la
+  misma semilla en móvil y escritorio; el agua ya no selecciona tierra.
+- A/B con producción `app.js?v=225`: se mantienen 30 px/casilla y la misma
+  partida; desaparece el aspecto de escamas superpuestas y se leen mejor las
+  fronteras. No se rehízo la geografía ni se añadió un minimapa.
+- Antes de integrar: probar partidas reales, cartas y refuerzos, reconexión,
+  espectador, mapa temático y compatibilidad P2P. Auditar aparte las conexiones
+  del mundo con respecto al grafo clásico: la versión actual usa vecindad del
+  generador. No cambiarla como efecto secundario del render (especialmente para
+  clientes que siguen jugando en una versión anterior). Con semillas 1, 42 y
+  2548: grafo efectivo de 101 aristas frente a 79 clásicas, 10 ausentes y 32
+  extras; se conservan Alaska–Kamchatka y Brasil–África del Norte.
 
 ## Pendiente
 - [ ] Reducir los más de cien scripts de diagnóstico a una batería mantenida; archivar los de un solo uso.

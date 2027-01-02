@@ -7,6 +7,8 @@
 import { Container, Graphics, Sprite, Texture } from 'pixi.js';
 import { GRID, TILE_W, TILE_H, TILE_DEPTH, toScreen } from './island.js';
 
+import { tileFace } from './tile-geometry.js';
+
 const HW = TILE_W / 2;
 const HH = TILE_H / 2;
 
@@ -67,7 +69,7 @@ export function buildShadows(tiles) {
     const y = Math.floor(i / GRID);
     const p = toScreen(x, y);
     // dos capas: una amplia y tenue, otra ceñida
-    g.poly([p.x + OFFS, p.y + OFFS - HH, p.x + OFFS + HW, p.y + OFFS, p.x + OFFS, p.y + OFFS + HH, p.x + OFFS - HW, p.y + OFFS]).fill({ color: 0x07263f, alpha: 0.1 });
+    g.poly(tileFace(p.x + OFFS, p.y + OFFS)).fill({ color: 0x07263f, alpha: 0.1 });
   }
   // suavizado: se cachea como textura con algo de desenfoque vía escala
   g.alpha = 0.85;

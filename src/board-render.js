@@ -1,5 +1,4 @@
-/* Tablero isométrico con PixiJS, con la técnica de Chesstopia: cada casilla es un rombo con canto
-   de tierra, el agua va en rombos debajo y los territorios se colorean por dueño. */
+/* Tablero isométrico con PixiJS: teselas hexagonales, canto de tierra y tintes de facción. */
 import { Application, Container, Graphics, Sprite, Text, TextStyle } from 'pixi.js';
 import { makeGrainTexture, buildShadows, WaterFx } from './fx.js';
 import { makeArmy } from './soldier.js';
@@ -8,6 +7,7 @@ import { fogState, fogEnabled, rememberVisible } from './fog.js';
 import { neighbors as neighborsOfState } from './board.js';
 import { playClash, burst } from './clash.js';
 import { GRID, TILE_W, TILE_H, TILE_DEPTH, toScreen, generateIsland, regionNeighbors, mulberry32 } from './island.js';
+import { tileFace, tileAt, TILE_TIP, TILE_NEIGHBORS } from './tile-geometry.js';
 import { COLORS } from './rules.js';
 import { syncAdjacency } from './board.js';
 import { TERRAIN, WATER, UI, MAP_LABEL, hexToInt } from './visual-theme.js';
@@ -24,38 +24,19 @@ function shade(color, f) {
   const b = Math.min(255, Math.max(0, Math.round((color & 255) * f)));
   return (r << 16) | (g << 8) | b;
 }
-// Estilo Polytopia: cada casilla es un HEXÁGONO regular apaisado, no un rombo. Se mantiene el
-// nombre `diamond` porque lo usan todos los pintados (terreno, tintes, bordes, selección): así
-// cambiar la forma del tablero es un solo cambio y no una arqueología de 10 sitios.
-const diamond = (cx, cy, w = TILE_W, h = TILE_H) => {
-  const r = w / 2;          // medio ancho
-  const alto = h / 2;       // media altura
-  // hexágono pointy-top achatado: dos picos laterales y cuatro esquinas arriba/abajo
-  return [
-    cx - r, cy,
-    cx - r / 2, cy - alto,
-    cx + r / 2, cy - alto,
-    cx + r, cy,
-    cx + r / 2, cy + alto,
-    cx - r / 2, cy + alto,
-  ];
-};
+function edge(face, i) {
+  return [face.slice(i * 2, i * 2 + 2), face.slice(((i + 1) % 6) * 2, ((i + 1) % 6) * 2 + 2)];
+}
 
-/** Una casilla de tierra con su canto (la receta exacta de Chesstopia). */
 function drawLandTile(g, p, pal, type, variant) {
-  const cx = p.x;
-  const cy = p.y;
-  const D = TILE_DEPTH;
   const top = shade(type === 'grass' ? pal.grass : type === 'forest' ? pal.forest : pal.mountain, 0.95 + variant * 0.1);
-  // caras laterales: izquierda clara, derecha en sombra, con zócalo oscuro
-  g.poly([cx - HW, cy, cx, cy + HH, cx, cy + HH + D, cx - HW, cy + D]).fill(pal.side[0]);
-  g.poly([cx, cy + HH, cx + HW, cy, cx + HW, cy + D, cx, cy + HH + D]).fill(pal.side[1]);
-  g.poly([cx - HW, cy + D - 4, cx, cy + HH + D - 4, cx, cy + HH + D, cx - HW, cy + D]).fill(shade(pal.side[0], 0.82));
-  g.poly([cx, cy + HH + D - 4, cx + HW, cy + D - 4, cx + HW, cy + D, cx, cy + HH + D]).fill(shade(pal.side[1], 0.82));
-  // franja de césped que baja por las caras
-  g.poly([cx - HW, cy, cx, cy + HH, cx, cy + HH + 5, cx - HW, cy + 5]).fill(shade(top, 0.8));
-  g.poly([cx, cy + HH, cx + HW, cy, cx + HW, cy + 5, cx, cy + HH + 5]).fill(shade(top, 0.66));
-  g.poly(diamond(cx, cy)).fill(top);
+  const face = tileFace(p.x, p.y);
+  for (const [i, color] of [[2, pal.side[1]], [3, pal.side[0]]]) {
+    const [[ax, ay], [bx, by]] = edge(face, i);
+    g.poly([ax, ay, bx, by, bx, by + TILE_DEPTH, ax, ay + TILE_DEPTH]).fill(color);
+    g.poly([ax, ay, bx, by, bx, by + 2, ax, ay + 2]).fill(shade(top, 0.78));
+  }
+  g.poly(face).fill(top);
 }
 
 /**
@@ -76,22 +57,14 @@ function drawWaterTile(g, p, pal, shallow, variant, depth = 0) {
   else color = OCEANO;
   // variación muy leve por casilla: rompe la planitud sin parecer ruido
   const f = 1 + (variant - 0.5) * 0.035;
-  g.poly(diamond(p.x, p.y + 8)).fill(shade(color, f));
+  g.poly(tileFace(p.x, p.y + 8)).fill(shade(color, f));
 }
 
 function drawFoam(g, p, sides) {
   const y = p.y + 8;
-  const T = [p.x, y - HH];
-  const R = [p.x + HW, y];
-  const B = [p.x, y + HH];
-  const L = [p.x - HW, y];
-  const edges = [
-    [T, R],
-    [R, B],
-    [B, L],
-    [L, T],
-  ];
-  edges.forEach(([a, b], i) => {
+  const face = tileFace(p.x, y);
+  TILE_NEIGHBORS.forEach((_, i) => {
+    const [a, b] = edge(face, i);
     if (!sides[i]) return;
     const mx = (a[0] + b[0]) / 2;
     const my = (a[1] + b[1]) / 2;
@@ -249,7 +222,7 @@ export class Board {
         const y = d - x;
         if (y < 0 || y >= GRID) continue;
         if (w.tiles[y * GRID + x].type !== 'water') continue;
-        const sides = [isLand(x, y - 1), isLand(x + 1, y), isLand(x, y + 1), isLand(x - 1, y)];
+        const sides = TILE_NEIGHBORS.map(([dx, dy]) => isLand(x + dx, y + dy));
         if (sides.some(Boolean)) drawFoam(foam, toScreen(x, y), sides);
       }
 
@@ -258,7 +231,7 @@ export class Board {
       const g = new Graphics();
       for (const cell of t.cells) {
         const p = toScreen(cell % GRID, Math.floor(cell / GRID));
-        g.poly(diamond(p.x, p.y)).fill(0xffffff);
+        g.poly(tileFace(p.x, p.y)).fill(0xffffff);
       }
       this.marks.addChild(g);
       return g;
@@ -276,8 +249,8 @@ export class Board {
         const p = toScreen(i % GRID, Math.floor(i / GRID));
         minX = Math.min(minX, p.x - HW);
         maxX = Math.max(maxX, p.x + HW);
-        minY = Math.min(minY, p.y - HH);
-        maxY = Math.max(maxY, p.y + HH + TILE_DEPTH);
+        minY = Math.min(minY, p.y - TILE_TIP);
+        maxY = Math.max(maxY, p.y + TILE_TIP + TILE_DEPTH);
       }
       if (Number.isFinite(minX)) {
         const margen = 10;
@@ -349,8 +322,8 @@ export class Board {
         const p = toScreen(cell % GRID, Math.floor(cell / GRID));
         minX = Math.min(minX, p.x - HW);
         maxX = Math.max(maxX, p.x + HW);
-        minY = Math.min(minY, p.y - HH);
-        maxY = Math.max(maxY, p.y + HH + TILE_DEPTH);
+        minY = Math.min(minY, p.y - TILE_TIP);
+        maxY = Math.max(maxY, p.y + TILE_TIP + TILE_DEPTH);
       }
     }
     if (!Number.isFinite(minX)) return { minX: 0, maxX: 1, minY: 0, maxY: 1, cx: 0, cy: 0, w: 1, h: 1 };
@@ -465,7 +438,7 @@ export class Board {
         const y = d - x;
         if (y < 0 || y >= GRID) continue;
         if (m.tiles[y * GRID + x].type !== 'water') continue;
-        const sides = [isLand(x, y - 1), isLand(x + 1, y), isLand(x, y + 1), isLand(x - 1, y)];
+        const sides = TILE_NEIGHBORS.map(([dx, dy]) => isLand(x + dx, y + dy));
         if (sides.some(Boolean)) drawFoam(foam, toScreen(x, y), sides);
       }
 
@@ -474,7 +447,7 @@ export class Board {
       const g = new Graphics();
       for (const cell of t.cells) {
         const p = toScreen(cell % GRID, Math.floor(cell / GRID));
-        g.poly(diamond(p.x, p.y)).fill(0xffffff);
+        g.poly(tileFace(p.x, p.y)).fill(0xffffff);
       }
       this.marks.addChild(g);
       return g;
@@ -515,8 +488,8 @@ export class Board {
         const p = toScreen(x, y);
         minX = Math.min(minX, p.x - HW);
         maxX = Math.max(maxX, p.x + HW);
-        minY = Math.min(minY, p.y - HH);
-        maxY = Math.max(maxY, p.y + HH + TILE_DEPTH);
+        minY = Math.min(minY, p.y - TILE_TIP);
+        maxY = Math.max(maxY, p.y + TILE_TIP + TILE_DEPTH);
       }
     }
     if (Number.isFinite(minX)) {
@@ -619,7 +592,7 @@ export class Board {
     const cells = this.territories[r].cells;
     for (const cell of cells) {
       const p = toScreen(cell % GRID, Math.floor(cell / GRID));
-      this.cursor.poly(diamond(p.x, p.y)).stroke({ width: 3, color: hexToInt(UI.goldLight), alpha: 0.95 });
+      this.cursor.poly(tileFace(p.x, p.y)).stroke({ width: 3, color: hexToInt(UI.goldLight), alpha: 0.95 });
     }
     if (window.__riskyDebugCursor) {
       console.log('[cursor]', r, 'cells', cells.length, 'geom', this.cursor.geometry?.graphicsData?.length, 'visible', this.cursor.visible, 'alpha', this.cursor.alpha, 'parent', !!this.cursor.parent);
@@ -635,8 +608,8 @@ export class Board {
       if (r < 0) continue;
       for (const cell of this.territories[r].cells) {
         const p = toScreen(cell % GRID, Math.floor(cell / GRID));
-        this.targets.poly(diamond(p.x, p.y)).fill({ color: hexToInt(UI.bad), alpha: 0.38 });
-        this.targets.poly(diamond(p.x, p.y)).stroke({ width: 2.5, color: hexToInt(UI.bad), alpha: 0.95 });
+        this.targets.poly(tileFace(p.x, p.y)).fill({ color: hexToInt(UI.bad), alpha: 0.38 });
+        this.targets.poly(tileFace(p.x, p.y)).stroke({ width: 2.5, color: hexToInt(UI.bad), alpha: 0.95 });
       }
     }
   }
@@ -711,14 +684,12 @@ export class Board {
           if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) return false;
           return this.state.territories[this.territories[r].id] && this.regionOfCell[ny * GRID + nx] === r;
         };
-        const T = [p.x, p.y - HH];
-        const R = [p.x + HW, p.y];
-        const B = [p.x, p.y + HH];
-        const L = [p.x - HW, p.y];
-        if (!same(0, -1)) this.borders.moveTo(...T).lineTo(...R).stroke({ width: 1.6, color, alpha: 0.55 });
-        if (!same(1, 0)) this.borders.moveTo(...R).lineTo(...B).stroke({ width: 1.6, color, alpha: 0.55 });
-        if (!same(0, 1)) this.borders.moveTo(...B).lineTo(...L).stroke({ width: 1.6, color, alpha: 0.55 });
-        if (!same(-1, 0)) this.borders.moveTo(...L).lineTo(...T).stroke({ width: 1.6, color, alpha: 0.55 });
+        const face = tileFace(p.x, p.y);
+        TILE_NEIGHBORS.forEach(([dx, dy], i) => {
+          if (same(dx, dy)) return;
+          const [a, b] = edge(face, i);
+          this.borders.moveTo(...a).lineTo(...b).stroke({ width: 1.4, color, alpha: 0.52 });
+        });
       }
     });
   }
@@ -946,11 +917,11 @@ export class Board {
         const p = toScreen(cell % GRID, Math.floor(cell / GRID));
         if (kind === 'fog') {
           // nube opaca con volumen
-          g.poly(diamond(p.x, p.y - 6, 34, 17)).fill({ color: 0xdfe7ee, alpha: 0.94 });
-          g.poly(diamond(p.x, p.y - 10, 26, 13)).fill({ color: 0xffffff, alpha: 0.9 });
+          g.poly(tileFace(p.x, p.y - 6, 0.85, 1)).fill({ color: 0xdfe7ee, alpha: 0.94 });
+          g.poly(tileFace(p.x, p.y - 10, 0.65, 0.8)).fill({ color: 0xffffff, alpha: 0.9 });
         } else {
           // recordado: velo suave, se intuye pero no se detalla
-          g.poly(diamond(p.x, p.y)).fill({ color: hexToInt(UI.primaryDark), alpha: 0.34 });
+          g.poly(tileFace(p.x, p.y)).fill({ color: hexToInt(UI.primaryDark), alpha: 0.34 });
         }
       }
       this.fogLayer.addChild(g);
@@ -1082,51 +1053,14 @@ export class Board {
       x = nx;
       y = ny;
     }
-    // Inverso de la proyección (x-y, x+y):
-    //   x_screen = (gx - gy) * HW  ,  y_screen = (gx + gy) * HH
-    // resolviendo: gx = (x/HW + y/HH)/2 , gy = (y/HH - x/HW)/2
-    // BUG ARREGLADO: se estaba redondeando el resumen en vez de buscar la casilla cuyo HEXÁGONO
-    // contiene el punto. Con rombos colaba; con hexágonos elegía el territorio de al lado, así
-    // que al tocar un territorio propio se seleccionaba otro y no se podía atacar.
-    const fx = (x / HW + y / HH) / 2;
-    const fy = (y / HH - x / HW) / 2;
-    let mejor = { x: Math.round(fx), y: Math.round(fy) };
-    let mejorDist = Infinity;
-    // se buscan las casillas vecinas y se elige la que de verdad contiene el punto
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const gx = Math.round(fx) + dx;
-        const gy = Math.round(fy) + dy;
-        if (gx < 0 || gy < 0 || gx >= GRID || gy >= GRID) continue;
-        const p = toScreen(gx, gy);
-        const dxp = x - p.x;
-        const dyp = y - p.y;
-        // distancia normalizada a la forma del hexágono
-        const d = Math.max(Math.abs(dxp) / HW, Math.abs(dyp) / HH + Math.abs(dxp) / (HW * 2));
-        if (d < mejorDist) {
-          mejorDist = d;
-          mejor = { x: gx, y: gy };
-        }
-      }
-    }
-    return mejor;
+    return tileAt(x, y, GRID);
   }
 
   regionAt(sx, sy) {
-    // busca en un pequeño vecindario de casillas (el redondeo del rombo puede caer al lado)
-    const t = this.screenToTile(sx, sy);
-    for (let r = 0; r < 3; r++) {
-      for (let dy = -r; dy <= r; dy++) {
-        for (let dx = -r; dx <= r; dx++) {
-          const x = t.x + dx;
-          const y = t.y + dy;
-          if (x < 0 || y < 0 || x >= GRID || y >= GRID) continue;
-          const reg = this.regionOfCell[y * GRID + x];
-          if (reg >= 0) return reg;
-        }
-      }
-    }
-    return null;
+    const tile = this.screenToTile(sx, sy);
+    if (!tile) return null;
+    const region = this.regionOfCell?.[tile.y * GRID + tile.x];
+    return region >= 0 ? region : null;
   }
 
   tap(p) {

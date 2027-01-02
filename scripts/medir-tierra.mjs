@@ -17,7 +17,7 @@ for (let intento=0; intento<4; intento++) {
       for (let py=arriba+10; py<H-abajo; py+=20) {
         // pantalla -> casilla
         const t = bd.screenToTile(px, py);
-        if (t.x<0||t.y<0||t.x>=64||t.y>=64) { fuera++; continue; }
+        if (!t || t.x<0||t.y<0||t.x>=64||t.y>=64) { fuera++; continue; }
         const tile = bd.worldData.tiles[t.y*64+t.x];
         if (!tile) { fuera++; continue; }
         if (tile.type==='water') agua++; else tierra++;

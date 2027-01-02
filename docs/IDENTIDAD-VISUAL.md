@@ -18,7 +18,8 @@
 ## Dirección de arte
 
 - Superficie plana para terrain y agua; volumen pre-renderizado para objetos y soldados.
-- Hexágonos con canto visible y bordes de territorio por encima de la decoración.
+- Hexágonos con canto visible y bordes de territorio claros. La cara, sus aristas y el hit-test
+  comparten `src/tile-geometry.js`; el grafo lógico no depende de la geometría del dibujo.
 - Paleta pastel desaturada: arena, salvia y azul grisáceo. Nada fluorescente ni neón.
 - Un sol cálido desde arriba a la izquierda; sombras suaves, nunca negras ni duras.
 - Aire entre continentes y bosques agrupados, no decoración repartida uniformemente.
