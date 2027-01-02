@@ -7,6 +7,11 @@ import * as Y from 'yjs';
 
 export const PEER_PREFIX = 'risky';
 export const APP_VERSION = __BUILD__;
+// Revisar al cambiar el significado de una acción. Independiente del build y de la caché.
+export const ROOM_PROTOCOL = 1;
+const mismatch = () => Object.assign(new Error(
+  'Esta sala usa otra versión de Risky. Actualizad el juego en todos los dispositivos.',
+), { code: 'room-protocol' });
 
 export function randomCode(n = 5) {
   // sin letras que se confunden al dictar por teléfono (i, l, o, 0, 1)
@@ -122,8 +127,8 @@ export function getIceServers() {
 
 /* ---------------------------------------------------------------- sesión */
 export class Net {
-  constructor({ onOpen, onClose, onAction, onSync, onStatus, onPresence }) {
-    this.handlers = { onOpen, onClose, onAction, onSync, onStatus, onPresence };
+  constructor({ onOpen, onClose, onAction, onSync, onStatus, onPresence, onIncompatible }) {
+    this.handlers = { onOpen, onClose, onAction, onSync, onStatus, onPresence, onIncompatible };
     this.conns = new Map(); // peerId → { conn, uid }
     this.byUid = new Map();
     this.peer = null;
@@ -219,37 +224,62 @@ export class Net {
     this.code = code;
     this.isHost = false;
     this.peer = peer;
-    this.handlers.onStatus?.('online');
-    peer.on('connection', (conn) => this.acceptConn(conn));
-    const conn = peer.connect(hostPeerId(code), { reliable: true, metadata: { uid: this.uid, v: APP_VERSION } });
-    this.hostConn = conn;
-    // El anfitrión envía el historial al abrir; no pedir una segunda copia.
-    this.wire(conn);
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('La sala no responde. ¿Sigue el anfitrión conectado?')), 20000);
-      if (conn.open) {
-        clearTimeout(timer);
-        return resolve();
-      }
-      conn.on('open', () => {
-        clearTimeout(timer);
-        resolve();
-      });
-      conn.on('error', (e) => {
-        clearTimeout(timer);
-        reject(new Error(e.type === 'peer-unavailable' ? 'No existe ninguna sala con ese código' : e.message || 'No se pudo conectar'));
-      });
+    this.reconnecting = true; // el temporizador no debe interrumpir el primer handshake
+    try {
+      return await this.connectToHost(20000);
+    } finally {
+      this.reconnecting = false;
+    }
+  }
+
+  /** No comunica que la sala está lista hasta aplicar un historial compatible. */
+  async connectToHost(timeout) {
+    this.hostConn?.close();
+    this.synced = false;
+    const conn = this.peer.connect(hostPeerId(this.code), {
+      reliable: true, metadata: { uid: this.uid, v: APP_VERSION, protocol: ROOM_PROTOCOL },
     });
-    return conn;
+    this.hostConn = conn;
+    try {
+      await new Promise((resolve, reject) => {
+        const finish = (err) => {
+          clearTimeout(timer);
+          if (err) reject(err);
+          else resolve();
+        };
+        const timeoutError = () => new Error('La sala no responde. ¿Sigue el anfitrión conectado?');
+        const timer = setTimeout(() => finish(timeoutError()), timeout);
+        conn.on('close', () => finish(timeoutError()));
+        conn.on('error', (err) => finish(err));
+        this.wire(conn, null, finish);
+      });
+      this.handlers.onStatus?.('online');
+      return conn;
+    } catch (err) {
+      if (err.code === 'room-protocol') this.incompatible = true;
+      conn.close();
+      throw err;
+    }
+  }
+
+  sendSnapshot(conn) {
+    conn.send({ t: 'sync', actions: this.actions, v: APP_VERSION, protocol: ROOM_PROTOCOL });
   }
 
   acceptConn(conn) {
-    this.wire(conn, () => {
-      if (this.isHost) conn.send({ t: 'sync', actions: this.actions, v: APP_VERSION });
-    });
+    if (!this.isHost) return conn.close();
+    if (conn.metadata?.protocol !== ROOM_PROTOCOL) {
+      // No registrar, enviar historial ni escuchar jugadas de un cliente incompatible.
+      conn.on('open', () => {
+        conn.send({ t: 'incompatible', protocol: ROOM_PROTOCOL });
+        setTimeout(() => conn.close(), 300);
+      });
+      return;
+    }
+    this.wire(conn, () => this.sendSnapshot(conn));
   }
 
-  wire(conn, onOpen) {
+  wire(conn, onOpen, finishHandshake) {
     conn.on('open', () => {
       if (this.closed) return;
       const uid = conn.metadata?.uid ?? conn.peer;
@@ -261,11 +291,22 @@ export class Net {
     });
     conn.on('data', (msg) => {
       if (this.closed || !msg || typeof msg !== 'object') return;
+      if (!this.isHost && conn !== this.hostConn) return;
+      if (!this.isHost && !this.synced && !['sync', 'incompatible'].includes(msg.t)) return;
       switch (msg.t) {
+        case 'incompatible': {
+          if (!this.isHost && !this.synced) finishHandshake?.(mismatch());
+          break;
+        }
         case 'sync': {
-          if (this.isHost || conn !== this.hostConn) break;
+          if (this.isHost) break;
+          if (msg.protocol !== ROOM_PROTOCOL) {
+            finishHandshake?.(mismatch());
+            break;
+          }
           this.synced = true;
           this.handlers.onSync?.(msg.actions ?? []);
+          finishHandshake?.();
           break;
         }
         case 'action': {
@@ -291,7 +332,7 @@ export class Net {
           break;
         }
         case 'hello': {
-          if (this.isHost) this.actions && conn.send({ t: 'sync', actions: this.actions, v: APP_VERSION });
+          if (this.isHost) this.sendSnapshot(conn);
           break;
         }
         default:
@@ -318,7 +359,7 @@ export class Net {
       this.handlers.onAction?.(item);
       return true;
     }
-    if (this.hostConn?.open) {
+    if (this.hostConn?.open && this.synced) {
       this.hostConn.send({ t: 'action', a: item });
       return true;
     }
@@ -327,38 +368,19 @@ export class Net {
 
   /** Reintenta la conexión con el anfitrión (tras una caída o al reabrirse la sala). */
   async reconnectToHost() {
-    if (this.isHost || this.closed || !this.code || this.reconnecting) return false;
+    if (this.isHost || this.closed || this.incompatible || !this.code || this.reconnecting) return false;
     if (this.hostConn?.open && this.synced) return true;
     this.reconnecting = true;
-    let conn;
     try {
       if (this.peer?.disconnected) {
         this.peer.reconnect();
         await new Promise((resolve) => setTimeout(resolve, 800));
       }
       if (!this.peer || this.peer.destroyed || this.closed) return false;
-      this.hostConn?.close();
-      this.synced = false;
-      conn = this.peer.connect(hostPeerId(this.code), {
-        reliable: true, metadata: { uid: this.uid, v: APP_VERSION },
-      });
-      this.hostConn = conn;
-      this.wire(conn);
-      await new Promise((resolve, reject) => {
-        const finish = (err) => {
-          clearTimeout(timer);
-          if (err) reject(err);
-          else resolve();
-        };
-        const timer = setTimeout(() => finish(new Error('timeout')), 10000);
-        if (conn.open) return finish();
-        conn.on('open', () => finish());
-        conn.on('close', () => finish(new Error('close')));
-        conn.on('error', () => finish(new Error('error')));
-      });
+      await this.connectToHost(10000);
       return true;
-    } catch {
-      conn?.close();
+    } catch (err) {
+      if (err.code === 'room-protocol') this.handlers.onIncompatible?.(err.message);
       return false;
     } finally {
       this.reconnecting = false;
@@ -369,7 +391,7 @@ export class Net {
   publishPresence(pid, name) {
     const msg = { t: 'presence', pid, name };
     if (this.isHost) this.broadcast(msg);
-    else if (this.hostConn?.open) this.hostConn.send(msg);
+    else if (this.hostConn?.open && this.synced) this.hostConn.send(msg);
   }
 
   /**

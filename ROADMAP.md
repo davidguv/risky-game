@@ -75,8 +75,21 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
   espectador. Usa `URL=http://<IP>:8097/?fast=1` con el build servido y
   `CHROME=<ruta>` si Chromium no es el que instaló Playwright.
 - El historial antiguo conserva su interpretación. Las versiones anteriores
-  ignoran el nuevo indicador del canje tardío: **no mezclar versiones** sin
-  una política de compatibilidad y su prueba.
+  ignoran el nuevo indicador del canje tardío; el protocolo impide mezclarlas.
+
+## Candidata: compatibilidad entre versiones P2P
+
+- El protocolo del historial tiene un número independiente de la versión del
+  build. Una sala candidata no comparte historial ni registra invitados sin
+  el protocolo adecuado. Un invitado candidato valida el protocolo antes de
+  aplicar el historial, publicar sus acciones o vaciar su cola.
+- El cliente nuevo avisa al intentar entrar en una sala antigua. Un cliente
+  antiguo no entiende el aviso y solo ve la desconexión. Para retomar una
+  sala compartida tras actualizar, todos deben usar una versión compatible;
+  el cambio no invalida el historial guardado.
+- `npm run test:p2p:versions` comprueba ambas direcciones con el bundle real
+  de `origin/main` (o `BASE_REF`) y el build candidato servido. Aumentar
+  `ROOM_PROTOCOL` cuando cambie el significado de una acción del historial.
 
 
 ## Candidata: mazo de conquista (solo QA)

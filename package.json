@@ -12,6 +12,7 @@
     "test:visual": "node scripts/visual-ligero.mjs",
     "test:p2p": "node scripts/p2p.mjs",
     "test:p2p:turns": "node scripts/p2p-turns.mjs",
+    "test:p2p:versions": "node scripts/p2p-versions.mjs",
     "e2e": "node scripts/e2e.mjs"
   },
   "dependencies": {

@@ -776,7 +776,10 @@ class App {
         toast('Sin red: sigues jugando en local', '', 2600);
       }
     } else {
-      try { await this.net.join(room); } catch { toast('Sin red: sigues jugando en local', '', 2600); }
+      try { await this.net.join(room); } catch (err) {
+        if (err.code === 'room-protocol') toast(err.message, 'bad', 6500);
+        else toast('Sin red: sigues jugando en local', '', 2600);
+      }
     }
     this.hud.showGame();
     this.lastTurn = null;
@@ -818,7 +821,7 @@ class App {
       onClose: () => {
         this.hostSeenAt = 0; // ausente de inmediato
         if (this.lobbyEl) this.renderLobby();
-        if (!this.isHost && !this.homeEl) toast('Anfitrión desconectado: sigues jugando en local', '', 4200);
+        if (!this.isHost && !this.homeEl && !this.net?.incompatible) toast('Anfitrión desconectado: sigues jugando en local', '', 4200);
         this.render();
       },
       onSync: (actions) => {
@@ -852,6 +855,7 @@ class App {
         if (item?.action?.type === 'join' && this.state.phase === PHASE.LOBBY) this.renderLobby();
       },
       onStatus: (s) => this.setConnBadge(s),
+      onIncompatible: (message) => toast(message, 'bad', 6500),
       onPresence: (pid, name) => {
         this.hostSeenAt = Date.now();
         if (this.state.room && pid) markPresent(this.state.room, pid, { name });
@@ -968,6 +972,11 @@ class App {
       if (!this.spectating && !LS.read().name) setTimeout(() => this.askName(), 400);
     } catch (err) {
       loading.close();
+      this.net.destroy();
+      this.net = null;
+      clearTimeout(this._persistTimer);
+      this.state = newState(null);
+      this.spectating = false;
       toast(err.message || 'No se pudo entrar en la sala', 'bad', 5200);
       this.openHome();
     }
