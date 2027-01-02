@@ -35,13 +35,26 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
 - Verificado: 23 tests, build, cámara/HUD, visual ligera, tutorial/asalto, idle, full-check,
   estrés y P2P real con reparto idéntico 42/42.
 
-## Problema abierto reproducido (no causado por el rescate visual)
-- `node scripts/sim.mjs 12 1200`: terminan 8/12; las partidas 4j 2, 5, 8 y 11 superan 1200 turnos.
-  El commit base 9de5265 reproduce el mismo 8/12. Investigación separada en curso; no dar por
-  válida una tanda que exigía 60/60 sin resolver o acotar este atasco.
+## Estabilidad de bots (2027-01-02)
+
+- En `84d3d42`, 4 de 12 partidas no terminaban en 1.200 turnos. El bot fácil
+  podía dejar refuerzos sin gastar y quedarse en fase de reparto; el tope de 60
+  también podía truncar otros niveles. Planificar en una copia superficial, además,
+  mutaba las estadísticas antes de aplicar las acciones.
+- Los bots ahora completan el reparto y el simulador usa semillas fijas. Pasan
+  `npm test` (26 tests) y `node scripts/sim.mjs 60 1200` (60/60; máximo 271
+  turnos). Esto cubre las partidas del simulador, no todos los mapas o modos.
+
+## Siguiente prioridad: prototipo de mapa
+
+- Separar la forma geográfica, la geometría de tesela y el grafo de juego. Validar
+  que no haya huecos, solapes ni selecciones ambiguas.
+- No sustituir el mapa estable hasta comprobar continuidad y reparto legible de
+  los 42 territorios, conservar el grafo clásico (incluidos los pasos marítimos)
+  y comparar cámara, selección y HUD en móvil y escritorio. Mantener las reglas,
+  el multijugador y la identidad visual; no añadir un minimapa.
 
 ## Pendiente
-- [ ] Diagnosticar y corregir el atasco de partidas simuladas de 4 jugadores (8/12 terminan).
 - [ ] Reducir los más de cien scripts de diagnóstico a una batería mantenida; archivar los de un solo uso.
 - [ ] PeerServer propio para salas fiables (o sala con id aleatorio por sesión en vez del código).
 - [ ] Reabrir sala conservando el rol de anfitrión al recargar (funciona si el id está libre).

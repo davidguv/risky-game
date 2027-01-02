@@ -2,9 +2,9 @@
    Simula partidas enteras con los bots y valida invariantes en cada turno.
    Coste: ~40 MB de memoria y segundos, frente a ~1 GB por Chromium.
    Uso: node scripts/sim.mjs [partidas] [turnosMax] */
-import { newState, applyAction, dealInitialState, PHASE, reinforcementsFor, resolveBattle } from '../src/rules.js';
+import { newState, applyAction, dealInitialState, PHASE, mulberry32, resolveBattle } from '../src/rules.js';
 import { planReinforce, planTurn } from '../src/bot.js';
-import { TERRITORY_IDS, neighbors, ADJ, syncAdjacency, CLASSIC_EDGES } from '../src/board.js';
+import { TERRITORY_IDS, neighbors, syncAdjacency, CLASSIC_EDGES } from '../src/board.js';
 import { generateIsland, regionNeighbors } from '../src/island.js';
 
 const GAMES = Number(process.argv[2] || 50);
@@ -47,6 +47,7 @@ function checkInvariants(s, game, turn) {
 /* ------------------------------------------------------------------ una partida */
 function playGame(game, { players = 3, level = 'normal' } = {}) {
   const seed = 1000 + game * 37;
+  const random = mulberry32(seed);
   const s = newState('sim' + game);
   s.players = Array.from({ length: players }, (_, i) => ({ id: `p${i}`, name: `J${i}`, color: 'carmesi', hand: [] }));
   const deal = dealInitialState(s, seed);
@@ -60,11 +61,11 @@ function playGame(game, { players = 3, level = 'normal' } = {}) {
     if (!me) return { error: 'turno sin jugador', turns };
 
     // refuerzos y ataques, aplicando como lo hace la app
-    for (const a of planReinforce(s, me, level)) {
+    for (const a of planReinforce(s, me, level, random)) {
       const r = applyAction(s, a);
       if (r?.error) fail(game, turns, `reinforce rechazado: ${r.error}`);
     }
-    for (const a of planTurn(s, me, level)) {
+    for (const a of planTurn(s, me, level, random)) {
       if (a.type === 'attack') attacks += 1;
       const r = applyAction(s, a);
       // tras la conquista inmediata, un 'conquer' para mover tropas es válido; otros errores cuentan
@@ -125,7 +126,8 @@ function checkAdjacency() {
 /* ------------------------------------------------------------------ batallas */
 function checkBattles() {
   console.log('\n— resolución de batallas —');
-  const d6 = () => 1 + Math.floor(Math.random() * 6);
+  const random = mulberry32(42);
+  const d6 = () => 1 + Math.floor(random() * 6);
   let wins = 0;
   const N = 20000;
   for (let i = 0; i < N; i++) if (resolveBattle(4, 1, d6).lostDef > 0) wins += 1;
@@ -180,5 +182,5 @@ console.log(`\n— resumen —
   reparto de victorias: ${JSON.stringify(stats.wins)}`);
 
 const ok = failures === 0 && stats.errors === 0 && stats.done === GAMES;
-console.log(ok ? '\n✓ TODO OK' : `\n✗ ${failures + stats.errors} PROBLEMAS`);
+console.log(ok ? '\n✓ TODO OK' : `\n✗ ${failures + stats.errors} ERRORES · ${stats.stuck} PARTIDAS SIN TERMINAR`);
 process.exit(ok ? 0 : 1);

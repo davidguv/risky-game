@@ -13,8 +13,7 @@ import { dealInitialState } from './rules.js';
 export const BOT_NAMES = ['Otto', 'Bruma', 'Kastor', 'Wanda', 'Boris', 'Lía', 'Vasco', 'Némesis'];
 export const BOT_LEVELS = { facil: 'Fácil', normal: 'Normal', dificil: 'Difícil' };
 
-const rand = (n) => Math.floor(Math.random() * n);
-const pick = (arr) => arr[rand(arr.length)];
+const randomInt = (random, n) => Math.floor(random() * n);
 
 /** Agrupa territorios por dueño y calcula las piezas de decisión desde el estado actual. */
 function boardView(state) {
@@ -56,20 +55,21 @@ function uniq(arr) {
 /** Coloca los refuerzos pendientes. Devuelve array de acciones. */
 const cloneState = (state) => ({
   ...state,
-  players: state.players.map((p) => ({ ...p, hand: [...(p.hand ?? [])] })),
+  players: state.players.map((p) => ({ ...p, hand: [...(p.hand ?? [])], ...(p.stats && { stats: { ...p.stats } }) })),
   territories: Object.fromEntries(Object.entries(state.territories).map(([k, v]) => [k, { ...v }])),
   chat: [...(state.chat ?? [])],
   log: [...(state.log ?? [])],
 });
 
-export function planReinforce(state0, me, level) {
+export function planReinforce(state0, me, level, random = Math.random) {
+  const rand = (n) => randomInt(random, n);
+  const pick = (arr) => arr[rand(arr.length)];
   // Se planifica sobre una copia: el estado real lo cambia solo el reducer, al aplicar el log.
   const state = cloneState(state0);
   const actions = [];
-  let guard = 0;
   const order = continentGoals(state, me);
   const goals = order.flatMap((g) => g.ids.filter((t) => state.territories[t].owner !== me && neighborsOf(t).some((n) => state.territories[n].owner === me)));
-  while (state.pending > 0 && guard++ < 60) {
+  while (state.pending > 0) {
     const front = uniq(frontLine(state, me));
     // elegir destino: primero completar continentes, luego el frente más débil
     let target = null;
@@ -89,7 +89,6 @@ export function planReinforce(state0, me, level) {
     const r = applyAction(state, { type: 'reinforce', territories: [target], armies: 1 });
     if (r?.error) break;
     actions.push({ type: 'reinforce', territories: [target], armies: 1 });
-    if (level === 'facil' && Math.random() < 0.5) break;
   }
   return actions;
 }
@@ -99,7 +98,8 @@ function countEnemyNeighbors(state, t, me) {
 }
 
 /** Una piña: atacar mientras la cuenta local sea buena. Devuelve acciones de ataque ya resueltas. */
-export function planTurn(state0, me, level) {
+export function planTurn(state0, me, level, random = Math.random) {
+  const rand = (n) => randomInt(random, n);
   const state = cloneState(state0);
   const actions = [];
   const { troops, owner } = boardView(state);
