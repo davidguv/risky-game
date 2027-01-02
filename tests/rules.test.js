@@ -117,18 +117,33 @@ describe('reducer', () => {
     expect(applyAction(s, { type: 'attack', from: 'alaska', to: 'brasil', dice: [1, 0] }).error).toMatch(/vecinos/);
   });
 
-  it('el cambio de cartas da tropas según el contador y devuelve las cartas a la mano', () => {
-    const s = newState('abc');
-    s.players = [{ id: 'a', name: 'A', color: 'carmesi', hand: [{ id: 'alaska' }, { id: 'peru' }, { id: 'india' }, { id: 'japon' }] }, { id: 'b', name: 'B', color: 'cobalto', hand: [] }];
-    for (const t of TERRITORY_IDS) s.territories[t] = { owner: 'a' === 'a' ? 'a' : 'b', troops: 1 };
-    s.phase = PHASE.ATTACK;
-    s.pending = 0;
-    expect(applyAction(s, { type: 'trade', cards: ['alaska', 'peru', 'india'] })).toBeNull();
-    expect(s.pending).toBe(tradeValue(0));
-    expect(s.me || true).toBeTruthy();
+  it.each([PHASE.DRAFT, PHASE.ATTACK])('el canje en %s suma refuerzos y permite colocarlos', (phase) => {
+    const s = stateWith();
+    for (const t of TERRITORY_IDS) s.territories[t] = { owner: t === 'india' ? 'b' : 'a', troops: 1 };
+    s.players[0].hand = ['alaska', 'peru', 'india', 'japon'].map((id) => ({ id }));
+    s.phase = phase;
+    s.pending = phase === PHASE.DRAFT ? 3 : 0;
+    const total = s.pending + tradeValue(0);
+    expect(applyAction(s, { type: 'trade', cards: ['alaska', 'peru', 'india'], resumeDraft: true })).toBeNull();
+    expect(s.phase).toBe(PHASE.DRAFT);
+    expect(s.pending).toBe(total);
+    expect(s.tradeCount).toBe(1);
     expect(s.players[0].hand.map((c) => c.id)).toEqual(['japon']);
-    // +2 en cada territorio usado
     expect(s.territories.alaska.troops).toBe(3);
+    expect(s.territories.india.troops).toBe(1);
+    expect(applyAction(s, { type: 'reinforce', territories: Array(total).fill('alaska') })).toBeNull();
+    expect(s.pending).toBe(0);
+    expect(s.phase).toBe(PHASE.ATTACK);
+  });
+
+  it('reproduce canjes antiguos sin alterar la fase histórica', () => {
+    const s = stateWith();
+    s.phase = PHASE.ATTACK;
+    const cards = ['alaska', 'peru', 'india'];
+    s.players[0].hand = cards.map((id) => ({ id }));
+    expect(applyAction(s, { type: 'trade', cards })).toBeNull();
+    expect(s.phase).toBe(PHASE.ATTACK);
+    expect(s.pending).toBe(4);
   });
 
   it('endTurn elimina al jugador sin territorios y avanza el turno', () => {

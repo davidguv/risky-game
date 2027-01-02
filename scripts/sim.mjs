@@ -60,6 +60,13 @@ function playGame(game, { players = 3, level = 'normal' } = {}) {
     const me = s.players[s.turn]?.id;
     if (!me) return { error: 'turno sin jugador', turns };
 
+    // Cartas iniciales: canje antes de reforzar, igual que los bots de la app.
+    const cards = s.players[s.turn].hand.slice(0, 3).map((c) => c.id);
+    if (cards.length === 3 && cards.filter((c) => c === 'comodin').length <= 1) {
+      const err = applyAction(s, { type: 'trade', cards, resumeDraft: true });
+      if (err) fail(game, turns, `trade rechazado: ${err.error}`);
+    }
+
     // refuerzos y ataques, aplicando como lo hace la app
     for (const a of planReinforce(s, me, level, random)) {
       const r = applyAction(s, a);

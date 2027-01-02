@@ -87,7 +87,7 @@ function placeClaim(state, playerId) {
  *  - 'leave'     { playerId }
  *  - 'start'     { seed, order:[playerId], claims:[territorio|'comodin'], troops:{territorio:n}, hands:{playerId:[cartas]} , turn }
  *  - 'reinforce' { territories:[ids], armies }         (fase draft)
- *  - 'trade'     { cards:[c1,c2,c3] }
+ *  - 'trade'     { cards:[c1,c2,c3], resumeDraft?:true }
  *  - 'attack'    { from, to, dice:[tropasDefensorasPerdidas, tropasAtacantesPerdidas] }
  *  - 'conquer'   { from, to, move }                     (mover tropas tras conquistar)
  *  - 'fortify'   { from, to, troops }
@@ -178,6 +178,7 @@ export function applyAction(state, action) {
       return null;
     }
     case 'trade': {
+      if (state.phase === PHASE.LOBBY) return { error: 'La partida no ha empezado' };
       const me = state.players[state.turn];
       if (action.cards.length !== 3) return { error: 'Tres cartas' };
       const hand = [...me.hand];
@@ -195,6 +196,8 @@ export function applyAction(state, action) {
       // +2 tropas en cada territorio usado, siempre que sea tuyo
       for (const t of ter) if (state.territories[t]?.owner === me.id) state.territories[t].troops += 2;
       state.pending += bonus;
+      // Conserva la reproducción de las acciones guardadas antes de este arreglo.
+      if (action.resumeDraft) state.phase = PHASE.DRAFT;
       state.tradeCount += 1;
       if (me.stats) me.stats.traded += 1;
       return null;

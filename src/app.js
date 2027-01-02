@@ -227,13 +227,23 @@ class App {
 
   /* ------------------------------------------------------------ reproducción de acciones */
   /** Aplica todas las acciones nuevas desde this.seen y repinta. */
-  flush() {
+  flush({ replay = false } = {}) {
     let changed = false;
     while (this.seen < this.log.length) {
       const item = this.log[this.seen++];
       const action = item?.action ?? item;
       const err = applyAction(this.state, action);
       if (err && PHASE.LOBBY !== action.type) console.warn('acción rechazada', action.type, err.error);
+      if (!replay && action.type === 'trade' && item?.from === this.myId) {
+        if (err) toast(err.error, 'bad');
+        else {
+          this.selected = null;
+          this.lastPlaced = null;
+          this.mode = 'reinforce';
+          this.hud.setMode(this.mode);
+          toast(`+${tradeValue(this.state.tradeCount - 1)} tropas para repartir`, 'good');
+        }
+      }
       changed = true;
       if (action.type === 'start') this.onStarted();
     }
@@ -249,8 +259,9 @@ class App {
     }
     if (action.type === 'reinforce') {
       sfx.reinforce();
-      const target = action.territories?.[0];
-      if (target) this.board?.soldierArrives(target, this.me?.color ? this.myId : this.myId, action.territories.length);
+      const arrivals = new Map();
+      for (const id of action.territories ?? []) arrivals.set(id, (arrivals.get(id) ?? 0) + 1);
+      for (const [id, count] of arrivals) this.board?.soldierArrives(id, this.myId, count);
     }
     if (action.type === 'endTurn') sfx.click();
     if (this.solo && !this.myTurn && action.type !== 'chat' && action.type !== 'start') {
@@ -371,21 +382,21 @@ class App {
     const level = this.solo.bots.find((b) => b.id === botId)?.level ?? 'normal';
     const push = (a) => this.log.push(wrap(botId, a));
 
+    const bot = this.state.players.find((p) => p.id === botId);
+    if (bot && bot.hand.length >= 3) {
+      const cards = bot.hand.slice(0, 3).map((c) => c.id);
+      if (cards.filter((c) => c === 'comodin').length <= 1) {
+        push({ type: 'trade', cards, resumeDraft: true });
+        this.flush();
+      }
+    }
+
     // Los planes se calculan sobre una copia y se aplican UNA sola vez a través del log.
     for (const a of planReinforce(this.state, botId, level)) push(a);
     this.flush();
 
     for (const a of planTurn(this.state, botId, level)) push(a);
     this.flush();
-
-    const bot = this.state.players.find((p) => p.id === botId);
-    if (bot && bot.hand.length >= 3) {
-      const cards = bot.hand.slice(0, 3).map((c) => c.id);
-      if (cards.filter((c) => c === 'comodin').length <= 1) {
-        push({ type: 'trade', cards });
-        this.flush();
-      }
-    }
 
     let eliminated = null;
     for (const p of this.state.players) {
@@ -733,7 +744,7 @@ class App {
     this.state = newState(room);
     this.log = saved.log ?? [];
     this.seen = 0;
-    this.flush();
+    this.flush({ replay: true });
     // si yo era el anfitrión, reabro la sala; si no, me reconecto a ella
     const wasHost = saved.hostId === this.myId;
     this.net = this.newNet();
@@ -814,7 +825,7 @@ class App {
         this.log = actions.slice();
         this.seen = 0;
         this.state = newState(this.state.room);
-        this.flush();
+        this.flush({ replay: true });
         if (this.state.phase === PHASE.LOBBY) this.openLobby();
         else if (!this.hud.tray.parentElement.isConnected) this.hud.showGame();
         // El invitado se une en cuanto recibe el estado: el nombre se puede cambiar luego.
@@ -1158,16 +1169,12 @@ class App {
     const pool = front.length ? front : mine;
     // reparte por rondas entre las 3 fronteras peor defendidas: se forman ejércitos de verdad
     const order = pool.sort((a, b) => s.territories[a].troops - s.territories[b].troops).slice(0, 3);
-    let i = 0;
-    let guard = 0;
-    while (this.state.pending > 0 && guard++ < 80) {
-      const target = order[i % order.length];
-      const before = this.state.pending;
-      this.act({ type: 'reinforce', territories: [target], armies: 1 });
-      if (this.state.pending === before) break;
-      i += 1;
-    }
-    this.hud.setMode('attack');
+    // El invitado recibe el estado por eco P2P, no dentro de act(). Una única
+    // acción coloca todo el saldo, sin depender de una mutación síncrona.
+    const territories = Array.from({ length: s.pending }, (_, i) => order[i % order.length]);
+    this.act({ type: 'reinforce', territories, armies: 1 });
+    this.mode = 'attack';
+    this.hud.setMode(this.mode);
     this.selected = null;
     this.render();
   }
@@ -1516,10 +1523,10 @@ ${territoryName(from)}: ${atk} · ${territoryName(to)}: ${def}`,
     };
     paint();
     tradeBtn.onclick = () => {
+      if (!this.myTurn) return sh.close();
       const cards = [...selected];
-      this.act({ type: 'trade', cards });
+      this.act({ type: 'trade', cards, resumeDraft: true });
       sh.close();
-      toast(`+${tradeValue(this.state.tradeCount)} tropas para repartir`, 'good');
     };
     const sh = sheet('Tus cartas', [
       h('p', { class: 'muted small' }, 'Cambia tres cartas (mismo símbolo o tres territorios distintos, con hasta un comodín) por tropas extra. Si la carta es de un territorio tuyo, además +2 tropas allí.'),

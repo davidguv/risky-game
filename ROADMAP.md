@@ -63,6 +63,23 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
   2548: grafo efectivo de 101 aristas frente a 79 clásicas, 10 ausentes y 32
   extras; se conservan Alaska–Kamchatka y Brasil–África del Norte.
 
+## Candidata: canje y turnos P2P
+
+- El invitado recibe el eco por WebRTC: «Repartir» envía el saldo completo en una
+  única acción, no un bucle que esperaba ver cada refuerzo aplicado de inmediato.
+- Canjear después de repartir vuelve a fase de refuerzo; el aviso muestra el
+  importe que se aplicó, no el del próximo canje. Los bots canjean antes de
+  repartir y la simulación incluye ese flujo.
+- `npm run test:p2p:turns` comprueba dos turnos, canjes por +4/+6, el reparto
+  de los bonos y la igualdad de los estados entre anfitrión, invitado y
+  espectador. Usa `URL=http://<IP>:8097/?fast=1` con el build servido y
+  `CHROME=<ruta>` si Chromium no es el que instaló Playwright.
+- El historial antiguo conserva su interpretación. Las versiones anteriores
+  ignoran el nuevo indicador del canje tardío: **no mezclar versiones** sin
+  una política de compatibilidad y su prueba.
+- Pendiente: reconexión de la partida en curso y auditar la entrega de cartas
+  después de conquistar (la versión actual solo reparte la mano inicial).
+
 ## Pendiente
 - [ ] Reducir los más de cien scripts de diagnóstico a una batería mantenida; archivar los de un solo uso.
 - [ ] PeerServer propio para salas fiables (o sala con id aleatorio por sesión en vez del código).
