@@ -1,4 +1,4 @@
-/* WebRTC real: canje tardío, reparto automático y dos turnos visibles por un espectador.
+/* WebRTC real: dos turnos, canje tardío, reconexión y recarga como espectador.
    Servir el build en una IP accesible para ICE; URL y CHROME son opcionales. */
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -46,6 +46,18 @@ try {
   await guest.goto(join.href, { waitUntil: 'commit' });
   await throttle(guest);
   await host.waitForFunction(() => window.__risky.state.players.length === 2);
+  // Semilla 0 pone al invitado primero: así la prueba detecta si una recarga
+  // confunde al jugador que abre el turno con el anfitrión.
+  await host.evaluate(() => {
+    const app = window.__risky;
+    const start = app.startGame;
+    app.startGame = function () {
+      const random = Math.random;
+      Math.random = () => 0;
+      try { return start.call(this); }
+      finally { Math.random = random; this.startGame = start; }
+    };
+  });
   await host.locator('#scene-root .card .btn.primary.big').click();
   await guest.waitForFunction(() => window.__risky.state.phase === 'draft');
 
@@ -75,10 +87,39 @@ try {
 
   const initial = await current(host);
   const order = [initial.players[initial.turn].id, initial.players[1 - initial.turn].id];
+  assert.equal(order[0], ids[1], 'el invitado abre la partida, pero no es el anfitrión');
   await agreeAt(0, 'draft', order[0]);
+  for (const [page, id] of [[guest, ids[1]], [spec, ids[2]]]) {
+    const saved = await page.evaluate((room) => JSON.parse(localStorage.getItem('risky:game:' + room)), code);
+    assert.equal(saved.hostId, ids[0]);
+    assert.equal(saved.myId, id);
+    await page.reload({ waitUntil: 'commit' });
+    await throttle(page);
+    await page.waitForFunction(({ code, id }) => {
+      const a = window.__risky;
+      return a.myId === id && a.state.room === code && a.hostOnline() && !a.isHost;
+    }, { code, id });
+    await agreeAt(0, 'draft', ids[1]);
+  }
+  await spec.waitForFunction(() => window.__risky.spectating &&
+    getComputedStyle(window.__risky.hud.tray).display === 'none');
+  console.log('OK: invitado y espectador recuperan sala, identidad, rol e historial tras recargar');
+
+  // Cortar solo el canal del invitado: el PeerServer y el anfitrión siguen vivos.
+  await guest.evaluate(() => window.__risky.net.hostConn.close());
+  await guest.waitForFunction(() => !window.__risky.hostOnline());
+  await click(guest, 'Repartir');
+  const local = await current(guest);
+  assert.equal(local.pending, 0);
+  assert.equal(local.phase, 'attack');
+  const synced = await agreeAt(0, 'attack', ids[1]);
+  assert.deepEqual(synced, local);
+  for (const page of pages) assert.equal(await page.evaluate(() =>
+    window.__risky.log.filter((item) => item.action?.type === 'reinforce').length), 1);
+  console.log('OK: el invitado reconecta y los tres aplican una sola vez el reparto en cola');
   for (const [i, id] of order.entries()) {
     const active = pages[ids.indexOf(id)];
-    await click(active, 'Repartir');
+    if (i !== 0) await click(active, 'Repartir');
     const before = await agreeAt(i, 'attack', id);
     assert.equal(before.pending, 0, 'un clic reparte todo, incluso en el invitado');
     await active.locator('#hud button.round-btn', { hasText: 'Cartas' }).click();

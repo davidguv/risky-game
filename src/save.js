@@ -15,10 +15,10 @@ const safeParse = (raw, fallback = null) => {
 };
 
 /** Guarda el log de acciones de una sala (lo que permite reconstruir el estado). */
-export function saveGame(room, { log, myId, hostId, updatedAt = Date.now(), meta = {} }) {
+export function saveGame(room, { log, myId, hostId, spectating = false, updatedAt = Date.now(), meta = {} }) {
   if (!room) return;
   try {
-    localStorage.setItem(KEY(room), JSON.stringify({ room, log, myId, hostId, updatedAt, meta }));
+    localStorage.setItem(KEY(room), JSON.stringify({ room, log, myId, hostId, spectating, updatedAt, meta }));
     // índice de salas conocidas (para "volver a la partida")
     const rooms = safeParse(localStorage.getItem(ROOMS), []) ?? [];
     const others = rooms.filter((r) => r.room !== room);

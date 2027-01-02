@@ -192,22 +192,9 @@ class App {
     // API de pruebas (solo con ?test / ?fast): jugar por intenciones y comprobar invariantes
     if (TEST_MODE) installTestApi(this);
 
-    // Si soy invitado y pierdo al anfitrión, reintento cada 10 s (la sala puede reabrirse).
-    setInterval(async () => {
-      if (this.solo || this.isHost || !this.net) return;
-      if (this.hostOnline()) return;
-      const ok = await this.net.reconnectToHost();
-      if (ok) {
-        this.hostSeenAt = Date.now();
-        // pedir el estado completo al anfitrión y reenviar lo jugado en local
-        try {
-          this.net.hostConn?.send({ t: 'hello', uid: this.net.uid });
-        } catch {
-          /* la conexión se encarga */
-        }
-        this.flushPendingSync();
-        this.render();
-      }
+    // El canal reabierto recibe el historial antes de enviar jugadas en cola.
+    setInterval(() => {
+      if (!this.solo && !this.isHost && !this.hostOnline()) void this.net?.reconnectToHost();
     }, 8000);
 
     // guardado periódico: la partida nunca se pierde por cerrar el navegador
@@ -416,6 +403,13 @@ class App {
     this._persistTimer = setTimeout(() => this.persist(), 250);
   }
 
+  roomHostId() {
+    // El sorteo inicial cambia el orden y las eliminaciones pueden sacar al
+    // anfitrión de players. El primer jugador del historial es quien creó la sala.
+    return this.log.map((item) => item?.action ?? item)
+      .find((action) => action?.type === 'join')?.player?.id ?? null;
+  }
+
   persist() {
     const s = this.state;
     if (!s?.room || this.solo) return;
@@ -423,7 +417,8 @@ class App {
     saveGame(s.room, {
       log: this.log,
       myId: this.myId,
-      hostId: this.state.players[0]?.id ?? null,
+      hostId: this.roomHostId(),
+      spectating: !!this.spectating,
       meta: { players: s.players.length, round: s.round, phase: s.phase },
     });
   }
@@ -744,11 +739,18 @@ class App {
     this.state = newState(room);
     this.log = saved.log ?? [];
     this.seen = 0;
+    this.spectating = !!saved.spectating;
+    for (const item of this.log) {
+      const action = item?.action ?? item;
+      if (action?.type === 'spectate' && action.spectator?.id === this.myId) this.spectating = true;
+      if (action?.type === 'unspectate' && action.id === this.myId) this.spectating = false;
+    }
     this.flush({ replay: true });
     // si yo era el anfitrión, reabro la sala; si no, me reconecto a ella
-    const wasHost = saved.hostId === this.myId;
+    const wasHost = (this.roomHostId() ?? saved.hostId) === this.myId;
     this.net = this.newNet();
     if (wasHost) {
+      this.net.actions = this.log.slice();
       // Si el broker conserva el id (caída brusca), se reintenta antes de degradar a invitado.
       let opened = false;
       // Reintentos cortos e insistentes con el MISMO id (medido: el broker lo libera en ~2 s)
@@ -808,9 +810,7 @@ class App {
   newNet() {
     const net = new Net({
       onOpen: () => {
-        this.hostSeenAt = Date.now();
         if (this.lobbyEl) this.renderLobby();
-        this.flushPendingSync();
       },
       onClose: () => {
         this.hostSeenAt = 0; // ausente de inmediato
@@ -826,11 +826,14 @@ class App {
         this.seen = 0;
         this.state = newState(this.state.room);
         this.flush({ replay: true });
+        this.flushPendingSync();
         if (this.state.phase === PHASE.LOBBY) this.openLobby();
         else if (!this.hud.tray.parentElement.isConnected) this.hud.showGame();
         // El invitado se une en cuanto recibe el estado: el nombre se puede cambiar luego.
         if (this.spectating) {
-          this.act({ type: 'spectate', spectator: { id: this.myId, name: this.playerPayload().name } });
+          if (!this.state.spectators.some((p) => p.id === this.myId)) {
+            this.act({ type: 'spectate', spectator: { id: this.myId, name: this.playerPayload().name } });
+          }
         } else if (!this.state.players.some((p) => p.id === this.myId) && this.state.phase === PHASE.LOBBY) {
           this.act({ type: 'join', player: this.playerPayload() });
           setTimeout(() => {
@@ -859,7 +862,7 @@ class App {
   hostOnline() {
     if (this.isHost) return true;
     const conn = this.net?.hostConn;
-    if (!conn?.open) return false;
+    if (!conn?.open || !this.net.synced) return false;
     return Date.now() - this.hostSeenAt < 15000;
   }
 
@@ -897,17 +900,18 @@ class App {
   /** Reenvía al anfitrión las acciones jugadas mientras no estaba. */
   flushPendingSync() {
     if (!this.pendingSync.length || !this.net) return;
-    const n = this.pendingSync.length;
-    for (const item of this.pendingSync) {
+    let n = 0;
+    while (this.pendingSync.length) {
+      const { from, action } = this.pendingSync[0];
       try {
-        this.net.publish({ from: item.from, action: item.action });
+        if (!this.net.publish({ from, action })) break;
       } catch {
-        return; // se reintentará en la próxima conexión
+        break;
       }
+      this.pendingSync.shift();
+      n++;
     }
-    this.pendingSync = [];
-    this.persist();
-    toast(`${n} ${n === 1 ? 'jugada sincronizada' : 'jugadas sincronizadas'} con el anfitrión`, 'good', 2600);
+    if (n) toast(`${n} ${n === 1 ? 'jugada enviada' : 'jugadas enviadas'} al anfitrión`, '', 2600);
   }
 
   setConnBadge(status) {
@@ -957,8 +961,8 @@ class App {
     try {
       await this.net.join(code);
       loading.close();
-      this.openLobby();
-      if (!LS.read().name) setTimeout(() => this.askName(), 400);
+      if (this.state.phase === PHASE.LOBBY) this.openLobby();
+      if (!this.spectating && !LS.read().name) setTimeout(() => this.askName(), 400);
     } catch (err) {
       loading.close();
       toast(err.message || 'No se pudo entrar en la sala', 'bad', 5200);
@@ -969,10 +973,10 @@ class App {
   /** El invitado que entra por enlace sin nombre elegido lo pregunta en la propia sala. */
   askName() {
     const saved = LS.read().name;
+    if (this.state.phase !== PHASE.LOBBY || this.spectating) return;
     // primero, entrar; el nombre es cosmético y se puede cambiar después
     if (!this.me) this.act({ type: 'join', player: this.playerPayload() });
     if (saved) return;
-    if (this.state.phase !== PHASE.LOBBY) return;
     const input = h('input', { class: 'input', maxlength: 16, placeholder: 'Tu nombre de general' });
     const ok = h('button', { class: 'btn primary big', style: 'width:100%;margin-top:10px' }, 'Entrar en la mesa');
     const sh = sheet('¿Cómo te llamas?', [input, ok], { onClose: () => this.act({ type: 'join', player: this.playerPayload() }) });

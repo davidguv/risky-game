@@ -223,9 +223,8 @@ export class Net {
     peer.on('connection', (conn) => this.acceptConn(conn));
     const conn = peer.connect(hostPeerId(code), { reliable: true, metadata: { uid: this.uid, v: APP_VERSION } });
     this.hostConn = conn;
-    // La conexión se prepara ANTES de esperar 'open': PeerJS emite 'open' en cuanto
-    // se recibe la oferta y solo entrega los datos posteriores a los manejadores ya puestos.
-    this.wire(conn, () => conn.send({ t: 'hello', uid: this.uid }));
+    // El anfitrión envía el historial al abrir; no pedir una segunda copia.
+    this.wire(conn);
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('La sala no responde. ¿Sigue el anfitrión conectado?')), 20000);
       if (conn.open) {
@@ -264,6 +263,7 @@ export class Net {
       if (this.closed || !msg || typeof msg !== 'object') return;
       switch (msg.t) {
         case 'sync': {
+          if (this.isHost || conn !== this.hostConn) break;
           this.synced = true;
           this.handlers.onSync?.(msg.actions ?? []);
           break;
@@ -300,8 +300,9 @@ export class Net {
     });
     conn.on('close', () => {
       const uid = this.conns.get(conn.peer)?.uid;
-      this.conns.delete(conn.peer);
-      if (uid) this.byUid.delete(uid);
+      if (this.conns.get(conn.peer)?.conn === conn) this.conns.delete(conn.peer);
+      if (uid && this.byUid.get(uid) === conn) this.byUid.delete(uid);
+      if (conn === this.hostConn) this.synced = false;
       this.handlers.onClose?.(uid ?? conn.peer);
     });
     conn.on('error', () => {
@@ -326,40 +327,41 @@ export class Net {
 
   /** Reintenta la conexión con el anfitrión (tras una caída o al reabrirse la sala). */
   async reconnectToHost() {
-    if (this.isHost || this.closed || !this.code) return false;
-    if (this.hostConn?.open) return true;
-    // si el broker se cayó, reconectar la señalización
-    if (this.peer?.disconnected) {
-      try {
-        this.peer.reconnect();
-        await new Promise((r) => setTimeout(r, 800));
-      } catch {
-        return false;
-      }
-    }
-    if (!this.peer || this.peer.destroyed) return false;
+    if (this.isHost || this.closed || !this.code || this.reconnecting) return false;
+    if (this.hostConn?.open && this.synced) return true;
+    this.reconnecting = true;
+    let conn;
     try {
-      const conn = this.peer.connect(hostPeerId(this.code), { reliable: true, metadata: { uid: this.uid, v: APP_VERSION } });
+      if (this.peer?.disconnected) {
+        this.peer.reconnect();
+        await new Promise((resolve) => setTimeout(resolve, 800));
+      }
+      if (!this.peer || this.peer.destroyed || this.closed) return false;
+      this.hostConn?.close();
+      this.synced = false;
+      conn = this.peer.connect(hostPeerId(this.code), {
+        reliable: true, metadata: { uid: this.uid, v: APP_VERSION },
+      });
       this.hostConn = conn;
-      this.wire(conn, () => conn.send({ t: 'hello', uid: this.uid }));
+      this.wire(conn);
       await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('timeout')), 10000);
-        if (conn.open) {
+        const finish = (err) => {
           clearTimeout(timer);
-          return resolve();
-        }
-        conn.on('open', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-        conn.on('error', () => {
-          clearTimeout(timer);
-          reject(new Error('error'));
-        });
+          if (err) reject(err);
+          else resolve();
+        };
+        const timer = setTimeout(() => finish(new Error('timeout')), 10000);
+        if (conn.open) return finish();
+        conn.on('open', () => finish());
+        conn.on('close', () => finish(new Error('close')));
+        conn.on('error', () => finish(new Error('error')));
       });
       return true;
     } catch {
+      conn?.close();
       return false;
+    } finally {
+      this.reconnecting = false;
     }
   }
 

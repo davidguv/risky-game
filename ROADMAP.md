@@ -77,8 +77,23 @@ full-check, assault, spectator, P2P) y desplegar. Nada a medias en producción.
 - El historial antiguo conserva su interpretación. Las versiones anteriores
   ignoran el nuevo indicador del canje tardío: **no mezclar versiones** sin
   una política de compatibilidad y su prueba.
-- Pendiente: reconexión de la partida en curso y auditar la entrega de cartas
-  después de conquistar (la versión actual solo reparte la mano inicial).
+- Pendiente: auditar la entrega de cartas después de conquistar (la versión
+  actual solo reparte la mano inicial).
+
+## Candidata: recuperar la conexión de una partida
+
+- La identidad del anfitrión se recupera del primer ingreso del historial, no
+  del orden de juego. Si PeerJS permite reabrir el código, el anfitrión vuelve a
+  ofrecer el historial guardado. Se restaura también el rol de espectador.
+- El invitado espera el historial del anfitrión antes de enviar jugadas en cola
+  y no abre intentos de reconexión en paralelo. Se evita solicitar un historial
+  duplicado al abrir el canal. El aviso distingue envío de aplicación.
+- `npm run test:p2p:turns` comprueba también que invitado y espectador recuperen
+  partida y rol tras recargar, con el invitado primero en el orden de turno.
+  Si se corta solo el canal del invitado, el reparto en cola debe llegar una
+  sola vez y los tres clientes deben quedar en el mismo estado.
+- No cubre pérdida del proceso anfitrión y liberación del código, recarga con
+  acciones locales sin confirmar ni reconciliación de historiales divergentes.
 
 ## Pendiente
 - [ ] Reducir los más de cien scripts de diagnóstico a una batería mantenida; archivar los de un solo uso.
